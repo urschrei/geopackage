@@ -155,8 +155,11 @@ struct WorkerHandle {
 pub(crate) struct WorkerPlan {
     pub(crate) path: std::path::PathBuf,
     pub(crate) table: String,
+    pub(crate) kind: crate::LayerKind,
     pub(crate) key: String,
     pub(crate) conversion: crate::ConversionOptions,
+    /// The columns to read, or `None` for all of them.
+    pub(crate) projection: Option<crate::layer::Projection>,
     pub(crate) first: i64,
     pub(crate) last: i64,
     pub(crate) batch_size: usize,
@@ -216,8 +219,10 @@ fn run_worker(
         Ok(gpkg) => gpkg,
         Err(error) => return send_error(error),
     };
-    let layer = match gpkg.layer(&plan.table) {
-        Ok(layer) => layer.with_conversion_options(plan.conversion),
+    let layer = match gpkg.build_layer(&plan.table, plan.kind) {
+        Ok(layer) => layer
+            .with_conversion_options(plan.conversion)
+            .with_projection(plan.projection.clone()),
         Err(error) => return send_error(error),
     };
     // Threads of its own would recurse; this reader is the thread.

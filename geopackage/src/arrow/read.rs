@@ -52,10 +52,6 @@ impl Layer<'_> {
     /// - **The primary key spans at least two batches**: its largest and
     ///   smallest values differ by at least `2 * batch_size - 1`. Below that,
     ///   opening connections and starting threads costs more than it saves.
-    /// - **The layer reads every column.** A layer from
-    ///   [`Self::with_columns`] or [`Self::without_geometry`] reads on one
-    ///   thread, because the workers rebuild the layer from its table name and
-    ///   would read every column.
     ///
     /// Workers open their connections **read-only**. Several connections can
     /// therefore read one table safely without agreeing on a snapshot, because
@@ -86,11 +82,7 @@ impl Layer<'_> {
     #[hotpath::measure(label = "Layer::read_arrow")]
     pub fn read_arrow(&self, options: ArrowReadOptions) -> Result<ArrowBatches<'_>> {
         let sequential = self.read_arrow_sequential(options)?;
-        // A projected layer declines the parallel path: its workers rebuild
-        // the layer from the table name over their own connections, which
-        // would read every column. Declining is the idiom the other
-        // conditions below use.
-        if options.resolved_threads() < 2 || self.is_projected() {
+        if options.resolved_threads() < 2 {
             return Ok(sequential);
         }
         let Some(parallel) = self.parallel_source(options)? else {
@@ -600,8 +592,10 @@ impl Layer<'_> {
         Ok(Some(ParallelBatches::spawn(&WorkerPlan {
             path,
             table: self.table_name().to_owned(),
+            kind: self.kind(),
             key: key.to_owned(),
             conversion: self.conversion_options(),
+            projection: self.projection().cloned(),
             first,
             last,
             batch_size,

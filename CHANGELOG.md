@@ -25,6 +25,8 @@ While the version is below 1.0 the API may change in any release.
   where the build failed before. `GeoPackage::validate` and `gpkg validate`
   read every body in full, and report it. The same applies to a write that
   fires the index's triggers.
+- `Layer::read_arrow` uses threads on a layer from `Layer::with_columns` or
+  `Layer::without_geometry`, on the same conditions as a read of every column.
 
 ### Fixed
 
@@ -32,6 +34,9 @@ While the version is below 1.0 the API may change in any release.
   data. It used threads there, and their connections saw neither the
   transaction's uncommitted changes nor its snapshot. It now reads on one
   thread while a transaction is open.
+- `Layer::read_arrow` reads an attributes table on threads. Each worker opened
+  the table as a feature layer, so the read failed with
+  `Error::WrongDataType` wherever it used threads.
 
 ## [0.14.4] - 2026-11-10
 
