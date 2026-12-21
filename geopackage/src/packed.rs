@@ -51,8 +51,8 @@ const BYTES_PER_CELL: usize = 24;
 /// Bytes of node header: the depth/unused field and the cell count.
 const NODE_HEADER: usize = 4;
 
-/// Rounding constants from the RTree module, used to force a `f64` to a `f32`
-/// that is no larger (`DOWN`) or no smaller (`UP`) than the original.
+/// Rounding constants of the RTree module before SQLite 3.54.1, which
+/// [`legacy_coord_down`] and [`legacy_coord_up`] use.
 const RND_TOWARDS: f64 = 1.0 - 1.0 / 8_388_608.0;
 const RND_AWAY: f64 = 1.0 + 1.0 / 8_388_608.0;
 
@@ -122,8 +122,8 @@ pub(crate) fn pack_into<S: NodeSink>(
         return sink.node(1, &blob);
     }
 
-    // Round each envelope outward to f32, exactly as the RTree module would, so
-    // a stored box never excludes a geometry it must contain.
+    // Round each envelope outward to f32, so that a stored box never excludes a
+    // geometry it must contain.
     //
     // The cells go straight into the keyed vector that will be sorted, with the
     // extent accumulated in the same pass and the Hilbert keys filled in after.
@@ -380,15 +380,31 @@ fn encode_node_into(blob: &mut Vec<u8>, depth: u16, cells: &[Cell], node_size: u
     blob.resize(node_size, 0);
 }
 
-/// Returns the minimum bound the RTree module's `rtreeValueDown` stores for
-/// `d`: `d as f32` if that is not above `d`, and otherwise `d` scaled towards
-/// zero by one part in 2^23 and converted, which is up to two `f32` steps
-/// below `d`.
+/// Returns the largest `f32` that is not above `d`.
+///
+/// SQLite's RTree module stores this minimum bound from 3.54.1 on. See
+/// [`legacy_coord_down`] for earlier versions.
+fn coord_down(d: f64) -> f32 {
+    let f = d as f32;
+    if f64::from(f) > d { f.next_down() } else { f }
+}
+
+/// Returns the smallest `f32` that is not below `d`, the mirror of
+/// [`coord_down`].
+fn coord_up(d: f64) -> f32 {
+    let f = d as f32;
+    if f64::from(f) < d { f.next_up() } else { f }
+}
+
+/// Returns the minimum bound that the RTree module stores for `d` before
+/// SQLite 3.54.1: `d as f32` if that is not above `d`, and otherwise `d`
+/// scaled towards zero by one part in 2^23 and converted, which is up to two
+/// `f32` steps below `d`.
 ///
 /// For `d` above the `f32` range the result is +inf, and for `d` in the `f32`
 /// subnormal range it can be the nearest `f32` above `d`, because the scaling
 /// is smaller than a subnormal step. See [`entry_covers`].
-fn coord_down(d: f64) -> f32 {
+fn legacy_coord_down(d: f64) -> f32 {
     let f = d as f32;
     if f64::from(f) > d {
         (d * if d < 0.0 { RND_AWAY } else { RND_TOWARDS }) as f32
@@ -397,10 +413,11 @@ fn coord_down(d: f64) -> f32 {
     }
 }
 
-/// Returns the maximum bound the RTree module's `rtreeValueUp` stores for
-/// `d`, the mirror of [`coord_down`]. For `d` below the `f32` range the result
-/// is -inf, and in the subnormal range it can be the nearest `f32` below `d`.
-fn coord_up(d: f64) -> f32 {
+/// Returns the maximum bound that the RTree module stores for `d` before
+/// SQLite 3.54.1, the mirror of [`legacy_coord_down`]. For `d` below the `f32`
+/// range the result is -inf, and in the subnormal range it can be the nearest
+/// `f32` below `d`.
+fn legacy_coord_up(d: f64) -> f32 {
     let f = d as f32;
     if f64::from(f) < d {
         (d * if d < 0.0 { RND_TOWARDS } else { RND_AWAY }) as f32
@@ -413,15 +430,16 @@ fn coord_up(d: f64) -> f32 {
 /// envelope in the same order.
 ///
 /// Each stored bound must be on the outer side of the envelope's, or be the
-/// bound the RTree module itself stores for that value ([`coord_down`],
-/// [`coord_up`]). The module rounds outward to `f32` with two exceptions: a
-/// value beyond the `f32` range has an infinite bound on its own side, and a
-/// value in the `f32` subnormal range has the nearest `f32`, which can be
-/// inward by less than one `f32` step. A query that widens its box by one `f32`
-/// step outward, as `features_in` does, still selects both.
+/// bound the RTree module itself stores for that value before SQLite 3.54.1
+/// ([`legacy_coord_down`], [`legacy_coord_up`]). Those versions round outward
+/// to `f32` with two exceptions: a value beyond the `f32` range has an infinite
+/// bound on its own side, and a value in the `f32` subnormal range has the
+/// nearest `f32`, which can be inward by less than one `f32` step. A query that
+/// widens its box by one `f32` step outward, as `features_in` does, still
+/// selects both.
 pub(crate) fn entry_covers(stored: [f64; 4], envelope: [f64; 4]) -> bool {
-    let low = |stored: f64, value: f64| stored <= value.max(f64::from(coord_down(value)));
-    let high = |stored: f64, value: f64| stored >= value.min(f64::from(coord_up(value)));
+    let low = |stored: f64, value: f64| stored <= value.max(f64::from(legacy_coord_down(value)));
+    let high = |stored: f64, value: f64| stored >= value.min(f64::from(legacy_coord_up(value)));
     let [s_min_x, s_max_x, s_min_y, s_max_y] = stored;
     let [min_x, max_x, min_y, max_y] = envelope;
     low(s_min_x, min_x) && high(s_max_x, max_x) && low(s_min_y, min_y) && high(s_max_y, max_y)
@@ -671,23 +689,23 @@ mod tests {
         );
     }
 
-    /// The bounds the module stores for a value beyond the `f32` range and for
-    /// a subnormal value cover it; a bound moved inward does not.
+    /// The bounds that SQLite stores before 3.54.1 for a value beyond the `f32`
+    /// range and for a subnormal value cover it; a bound moved inward does not.
     #[test]
     fn entry_covers_accepts_what_the_module_stores() {
         let at = |value: f64| [value, value, value, value];
         let stored = |value: f64| {
             [
-                f64::from(coord_down(value)),
-                f64::from(coord_up(value)),
-                f64::from(coord_down(value)),
-                f64::from(coord_up(value)),
+                f64::from(legacy_coord_down(value)),
+                f64::from(legacy_coord_up(value)),
+                f64::from(legacy_coord_down(value)),
+                f64::from(legacy_coord_up(value)),
             ]
         };
         for value in [1e39, -1e39, 2.938_737_261_932_717e-39, 0.1, -7.25] {
             assert!(entry_covers(stored(value), at(value)), "{value}");
         }
-        let beyond = f64::from(coord_down(1e39));
+        let beyond = f64::from(legacy_coord_down(1e39));
         assert!(
             beyond.is_infinite() && beyond.is_sign_positive(),
             "{beyond}"
@@ -697,17 +715,39 @@ mod tests {
         assert!(!entry_covers(inward, at(0.1)));
     }
 
-    /// Minimum bounds round down and maxima round up, so for a value in the
-    /// normal `f32` range a stored box contains the true `f64` envelope.
+    /// The bounds are the closest `f32` values on each side, over the whole
+    /// `f64` domain: subnormal values and values beyond the `f32` range too.
+    #[test]
+    fn coords_are_the_nearest_outward_f32() {
+        for value in [
+            0.0,
+            0.1,
+            -0.1,
+            7.25,
+            -7.25,
+            1e39,
+            -1e39,
+            1e-50,
+            -1e-50,
+            2.938_737_261_932_717e-39,
+        ] {
+            let (down, up) = (coord_down(value), coord_up(value));
+            assert!(
+                f64::from(down) <= value && value <= f64::from(up),
+                "{value}"
+            );
+            assert!(f64::from(down.next_up()) > value, "{value}");
+            assert!(f64::from(up.next_down()) < value, "{value}");
+        }
+    }
+
+    /// Minimum bounds round down and maxima round up, so a stored box contains
+    /// the true `f64` envelope.
     #[test]
     fn bounds_are_rounded_outward() {
-        // A value with no exact f32 representation.
+        // Values with no exact f32 representation.
         let lo = 0.1_f64;
         let hi = 0.300_000_000_000_000_04_f64;
-        assert!(f64::from(coord_down(lo)) <= lo);
-        assert!(f64::from(coord_up(hi)) >= hi);
-
-        // And across the whole packing path.
         let entries = vec![(1_i64, [lo, hi, -hi, -lo])];
         let packed = pack(&entries, 1228).unwrap();
         let cells = decode_cells(&packed.nodes.first().unwrap().1);

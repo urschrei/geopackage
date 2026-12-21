@@ -95,8 +95,8 @@ The RTree indexes the same degree space, so envelopes use planar arithmetic.
 The computed box is the minimum bounding box. Slack is added later, in the
 index, where it can be reasoned about. RTree columns are 32-bit floats, so each
 bound is rounded outward when it is narrowed. A stored cell therefore contains
-the `f64` box it was derived from, with two exceptions in SQLite's RTree
-module. A coordinate beyond the `f32` range becomes an infinite bound on its
+the `f64` box it was derived from, with two exceptions in an index written by
+SQLite before 3.54.1. A coordinate beyond the `f32` range becomes an infinite bound on its
 own side, so a point at y = 1e39 has a cell from +inf to +inf. A coordinate in
 the `f32` subnormal range becomes the nearest `f32`, which can be inward by
 less than one `f32` step. `features_in` widens its query box by one `f32` step

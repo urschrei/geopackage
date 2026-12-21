@@ -138,8 +138,8 @@ pub struct SpatialIndexAudit {
     /// Entries that do not cover their geometry's true envelope. A query can
     /// miss these rows too. The RTree's `f32` storage does not explain them,
     /// because it rounds outward and so can only make an entry too large,
-    /// with two exceptions that this count accepts. SQLite's RTree module
-    /// stores a coordinate beyond the `f32` range as an infinite bound on its
+    /// with two exceptions that this count accepts. SQLite before 3.54.1
+    /// can store a coordinate beyond the `f32` range as an infinite bound on its
     /// own side, and a coordinate in the `f32` subnormal range as the nearest
     /// `f32`, which can be inward by less than one `f32` step.
     pub not_covering: usize,

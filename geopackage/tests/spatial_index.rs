@@ -1018,9 +1018,45 @@ fn rtree_bits(conn: &Connection) -> Vec<(i64, [u64; 4])> {
         .collect()
 }
 
-/// The bulk and triggered build paths produce bit-identical index contents for
-/// an arbitrary feature set, coordinates from the whole `f64` domain included,
-/// because the bulk build rounds each bound as the RTree module does.
+/// Asserts that a bulk-built index has the contents of a triggered one.
+///
+/// From SQLite 3.54.1 the RTree module stores the nearest outward `f32`, as the
+/// bulk build does, and the two are equal bit for bit. Earlier versions scale
+/// the value instead, which can give a bound on either side of the nearest
+/// outward one, so there each bound is compared to within one `f32` step.
+fn assert_same_index(bulk: &Connection, triggered: &Connection) {
+    if rusqlite::version_number() >= 3_054_001 {
+        assert_eq!(
+            rtree_bits(bulk),
+            rtree_bits(triggered),
+            "bulk and triggered index contents differ"
+        );
+    } else {
+        let (bulk, triggered) = (rtree_rows(bulk), rtree_rows(triggered));
+        assert_eq!(bulk.len(), triggered.len(), "entry counts differ");
+        let entry_pairs = bulk.into_iter().zip(triggered);
+        for (bulk_entry, triggered_entry) in entry_pairs {
+            assert!(
+                within_one_step(bulk_entry, triggered_entry),
+                "bulk entry {bulk_entry:?} and triggered entry {triggered_entry:?} differ by \
+                 more than one step"
+            );
+        }
+    }
+}
+
+/// Returns `true` if two index entries `(id, minx, maxx, miny, maxy)` have the
+/// same id and each pair of bounds is at most one `f32` step apart.
+fn within_one_step(a: (i64, f64, f64, f64, f64), b: (i64, f64, f64, f64, f64)) -> bool {
+    let near = |a: f64, b: f64| {
+        let (a, b) = (a as f32, b as f32);
+        a.next_down() <= b && b <= a.next_up()
+    };
+    a.0 == b.0 && near(a.1, b.1) && near(a.2, b.2) && near(a.3, b.3) && near(a.4, b.4)
+}
+
+/// The bulk and triggered build paths produce the same index contents for an
+/// arbitrary feature set, coordinates from the whole `f64` domain included.
 #[hegel::test]
 fn bulk_and_triggered_builds_agree(tc: hegel::TestCase) {
     // Above the 51-entry node capacity, so the generated trees span the
@@ -1047,11 +1083,7 @@ fn bulk_and_triggered_builds_agree(tc: hegel::TestCase) {
         .create_spatial_index_with(BulkIndexOptions::always_bulk())
         .unwrap();
 
-    assert_eq!(
-        rtree_bits(bulk.connection()),
-        rtree_bits(triggered.connection()),
-        "bulk and triggered index contents differ"
-    );
+    assert_same_index(bulk.connection(), triggered.connection());
 }
 
 /// The bulk `write_all` path reuses the envelopes computed while encoding each
@@ -1094,11 +1126,7 @@ fn write_all_bulk_envelopes_match_triggered_build(tc: hegel::TestCase) {
         .write_all_with(rows, 0, BulkIndexOptions::always_bulk())
         .unwrap();
 
-    assert_eq!(
-        rtree_bits(gpkg.connection()),
-        rtree_bits(triggered.connection()),
-        "write_all bulk index differs from the triggered build"
-    );
+    assert_same_index(gpkg.connection(), triggered.connection());
 }
 /// Rows already in the table before a bulk `write_all` mean the encode-time
 /// envelopes do not account for every indexable row, so the build must fall
