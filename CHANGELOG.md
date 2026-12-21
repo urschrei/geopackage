@@ -15,6 +15,9 @@ While the version is below 1.0 the API may change in any release.
   crate release no longer includes a plugin zip, and a plugin release no
   longer needs a crate release. This file records the plugin's changes up
   to 0.14.4.
+- Writing a `DATETIME` takes less work. A value already in UTC is formatted
+  without a conversion through the epoch, and the writer's range check no
+  longer formats the value. The stored text is the same.
 
 ## [0.14.4] - 2026-11-10
 

@@ -1,4 +1,5 @@
 use geo_traits::{Dimensions, GeometryTrait};
+use geopackage_core::datetime::DateTime;
 use geopackage_core::extensions::{Extension, GEOM_TYPE_EXTENSION_DEFINITION};
 use geopackage_core::geometry::encode_gpb;
 use geopackage_core::geometry::encode_gpb_from_wkb;
@@ -941,18 +942,18 @@ impl<'conn> FeatureWriter<'conn> {
         Ok(())
     }
 
-    /// Builds the error for a value the constraint at `index` rejected.
-    ///
-    /// This is off the hot path, so it re-reads what it needs instead of
-    /// having it threaded through the check.
     /// Rejects a `DATETIME` that the strict form cannot store: one whose
-    /// offset moves its instant outside years 0 to 9999.
+    /// offset moves its instant outside years 0 to 9999, or whose time of day
+    /// is out of range.
     fn check_datetime<V: AsCheckable>(&self, index: usize, value: &V) -> Result<()> {
         let Some(datetime) = value.datetime() else {
             return Ok(());
         };
+        // The conditions `DateTime::format_strict` fails on, without building
+        // the text: the bind formats the value.
         datetime
-            .format_strict()
+            .micros_since_epoch()
+            .and_then(DateTime::from_micros_since_epoch)
             .map(drop)
             .map_err(|source| Error::InvalidDateTimeValue {
                 column: self
@@ -964,6 +965,10 @@ impl<'conn> FeatureWriter<'conn> {
             })
     }
 
+    /// Builds the error for a value the constraint at `index` rejected.
+    ///
+    /// This is off the hot path, so it re-reads what it needs instead of
+    /// having it threaded through the check.
     fn violation(&self, index: usize, value: Checkable<'_>) -> Error {
         let (constraint_name, constraint) = match self.constraints.at(index) {
             Some(constraint) => (constraint.name.clone(), constraint.kind.to_string()),
