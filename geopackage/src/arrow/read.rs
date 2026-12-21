@@ -6,6 +6,7 @@ use geopackage_core::ident::quote;
 use rusqlite::OptionalExtension;
 use rusqlite::limits::Limit;
 
+use crate::layer::BoxSearch;
 use crate::{BoundingBox, Error, Layer, Result};
 
 use super::aggregate::AggregateState;
@@ -144,11 +145,11 @@ impl Layer<'_> {
                 table_name: self.table_name().to_owned(),
             });
         }
-        let indexed = self.has_spatial_index()?;
-        if indexed && self.box_selects_every_row(&bbox)? {
+        let search = self.box_search()?;
+        if search == BoxSearch::Index && self.box_selects_every_row(&bbox)? {
             return self.read_arrow(options);
         }
-        self.read_arrow_filtered(options, Some((bbox, indexed)), None)
+        self.read_arrow_filtered(options, Some((bbox, search)), None)
     }
 
     /// Reads the rows matching a caller-supplied `WHERE` clause as Arrow
@@ -211,11 +212,11 @@ impl Layer<'_> {
                 table_name: self.table_name().to_owned(),
             });
         }
-        let indexed = self.has_spatial_index()?;
-        if indexed && self.box_selects_every_row(&bbox)? {
+        let search = self.box_search()?;
+        if search == BoxSearch::Index && self.box_selects_every_row(&bbox)? {
             return self.read_arrow_where(where_clause, params, options);
         }
-        self.read_arrow_filtered(options, Some((bbox, indexed)), Some((where_clause, params)))
+        self.read_arrow_filtered(options, Some((bbox, search)), Some((where_clause, params)))
     }
 
     /// Whether `bbox` selects every row of the layer, so that a filtered read
@@ -286,17 +287,16 @@ impl Layer<'_> {
     }
 
     /// Returns the single-threaded reader, optionally filtered to a bounding
-    /// box, with whether the layer has a usable spatial index, and a
-    /// caller-supplied `WHERE` clause.
+    /// box, with how to find its candidates, and a caller-supplied `WHERE`
+    /// clause.
     #[hotpath::measure(label = "arrow::read_arrow_filtered")]
     fn read_arrow_filtered(
         &self,
         options: ArrowReadOptions,
-        filter: Option<(BoundingBox, bool)>,
+        filter: Option<(BoundingBox, BoxSearch)>,
         sql_filter: Option<(&str, &[crate::ValueRef<'_>])>,
     ) -> Result<ArrowBatches<'_>> {
-        let indexed = filter.is_some_and(|(_, indexed)| indexed);
-        let filter = filter.map(|(bbox, _)| bbox.for_query());
+        let filter = filter.map(|(bbox, search)| (bbox.for_query(), search));
         let schema = self.arrow_schema()?;
         // The pagination key: the declared primary key, or SQLite's rowid for a
         // table that has none. This is the same fallback the write path uses.
@@ -361,7 +361,7 @@ impl Layer<'_> {
         // inserted after this point are not returned, exactly as a snapshot
         // would.
         let segments = match filter {
-            Some(bbox) if indexed => {
+            Some((bbox, BoxSearch::Index)) => {
                 let geom = self
                     .geometry_column()
                     .ok_or_else(|| Error::NoGeometryColumn {
@@ -392,7 +392,7 @@ impl Layer<'_> {
             // No index, or no filter: a full scan. When a filter is set the
             // exact re-test still runs over every row, which is what
             // `features_in` falls back to as well.
-            _ => None,
+            Some((_, BoxSearch::Scan)) | None => None,
         };
         // The upper key bound is the current segment's last key on a segmented
         // read, a parallel worker's window end, and otherwise `i64::MAX`.
@@ -556,7 +556,7 @@ impl Layer<'_> {
                 segment: 0,
                 user_params,
                 hidden_geometry,
-                filter: filter.map(|bbox| Box::new(SpatialFilter { bbox })),
+                filter: filter.map(|(bbox, _)| Box::new(SpatialFilter { bbox })),
                 aggregate,
             })),
         })
