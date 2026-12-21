@@ -413,6 +413,7 @@ impl<'a> Layer<'a> {
     /// [`Error::NoGeometryColumn`] if the layer has no geometry column.
     pub fn cursor_in(&self, bbox: BoundingBox) -> Result<FeatureCursor<'_>> {
         let (sql, geom_idx, uses_rtree) = self.features_in_plan()?;
+        let bbox = bbox.for_query();
         self.prepare_cursor(&sql, box_params(bbox, uses_rtree), geom_idx, Some(bbox))
     }
 

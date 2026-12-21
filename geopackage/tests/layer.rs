@@ -399,6 +399,39 @@ fn cursor_matches_the_materialising_read() {
     assert_eq!(got, want, "where clause");
 }
 
+/// A box with a NaN edge or with a minimum above its maximum selects no
+/// feature, and no error, on either path, with an index or without one.
+#[test]
+fn a_box_that_contains_no_point_selects_nothing_on_either_path() {
+    let gpkg = GeoPackage::create(":memory:").unwrap();
+    let layer = gpkg
+        .create_layer(
+            &TableSchemaBuilder::new("pts").geometry(GeometrySpec::new(GeometryType::Point, 4326)),
+        )
+        .unwrap();
+    let mut writer = layer.writer().unwrap();
+    writer
+        .insert(None, &geo_types::Point::new(1.0, 1.0), &[])
+        .unwrap();
+    writer.commit().unwrap();
+
+    let check = |context: &str| {
+        for bbox in [
+            BoundingBox::new(f64::NAN, 0.0, 2.0, 2.0),
+            BoundingBox::new(2.0, 0.0, 0.0, 2.0),
+        ] {
+            let read: Vec<_> = layer.features_in(bbox).unwrap().collect();
+            assert!(read.is_empty(), "features_in, {context}: {read:?}");
+            let mut cursor = layer.cursor_in(bbox).unwrap();
+            let read: Vec<_> = cursor.features().unwrap().collect();
+            assert!(read.is_empty(), "cursor_in, {context}: {read:?}");
+        }
+    };
+    check("indexed");
+    layer.drop_spatial_index().unwrap();
+    check("not indexed");
+}
+
 /// A cursor can be iterated more than once: each `features()` call re-runs the
 /// query from the start.
 #[test]

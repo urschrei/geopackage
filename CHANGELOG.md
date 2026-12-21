@@ -37,6 +37,9 @@ While the version is below 1.0 the API may change in any release.
 - `Layer::read_arrow` reads an attributes table on threads. Each worker opened
   the table as a feature layer, so the read failed with
   `Error::WrongDataType` wherever it used threads.
+- `Layer::cursor_in` selects no feature for a box with a NaN edge, as
+  `Layer::features_in` does. On a layer with no usable spatial index the
+  cursor returned an error.
 
 ## [0.14.4] - 2026-11-10
 
