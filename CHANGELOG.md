@@ -18,6 +18,13 @@ While the version is below 1.0 the API may change in any release.
 - Writing a `DATETIME` takes less work. A value already in UTC is formatted
   without a conversion through the epoch, and the writer's range check no
   longer formats the value. The stored text is the same.
+- A spatial index build and `ST_IsEmpty` read a geometry's body as far as its
+  first finite coordinate, and no longer to its end. An index build still reads
+  the whole body of a geometry with no envelope in its header. A geometry with
+  a header envelope and a fault after that coordinate is therefore indexed,
+  where the build failed before. `GeoPackage::validate` and `gpkg validate`
+  read every body in full, and report it. The same applies to a write that
+  fires the index's triggers.
 
 ## [0.14.4] - 2026-11-10
 

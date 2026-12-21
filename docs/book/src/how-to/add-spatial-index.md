@@ -62,6 +62,9 @@ trigger set, populates the index from the existing rows, and registers
 `gpkg_rtree_index` in `gpkg_extensions`, all in one transaction. Like the
 triggers, it skips NULL and empty geometries.
 
+The build does not check every geometry in full, so it can index one whose
+body is damaged. To find those, see [How to validate a GeoPackage](validate.md).
+
 ## Choose the build path explicitly
 
 The index is populated by one of two paths, chosen by comparing the row count

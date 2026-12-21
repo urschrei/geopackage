@@ -387,6 +387,111 @@ fn a_truncated_body_is_an_error(tc: hegel::TestCase) {
     );
 }
 
+/// Replaces the header of a blob, keeping its body and SRS.
+fn with_header(blob: &[u8], envelope: &Envelope) -> Vec<u8> {
+    let (header, offset) = parse_header(blob).unwrap();
+    let mut out = geopackage_core::gpb::encode_header(header.srs_id, envelope, false, false);
+    out.extend_from_slice(blob.split_at(offset).1);
+    out
+}
+
+/// On a body with any fault, `blob_envelope_and_empty`, which the bulk index
+/// build uses, gives what the triggers get from `blob_is_empty` and then
+/// `blob_xy_envelope`, errors included. A body the full scan reads gives the
+/// scan's own answer, and one that fails here fails the scan too.
+#[hegel::test]
+fn the_index_readers_agree_on_a_damaged_body(tc: hegel::TestCase) {
+    let geometry = draw_any_geometry(&tc);
+    let (blob, _) = encode(&tc, &geometry, 4326);
+    let envelope = if tc.draw(generators::booleans()) {
+        Envelope::Xy([1.0, 2.0, 3.0, 4.0])
+    } else {
+        Envelope::None
+    };
+    let mut blob = with_header(&blob, &envelope);
+    let (_, offset) = parse_header(&blob).unwrap();
+    if tc.draw(generators::booleans()) {
+        let at = tc.draw(
+            generators::integers::<usize>()
+                .min_value(offset)
+                .max_value(blob.len() - 1),
+        );
+        blob[at] = tc.draw(generators::integers::<u8>());
+    }
+    let cut = tc.draw(
+        generators::integers::<usize>()
+            .min_value(offset)
+            .max_value(blob.len()),
+    );
+    blob.truncate(cut);
+
+    let bulk = blob_envelope_and_empty(&blob);
+    let triggers = blob_is_empty(&blob).and_then(|empty| {
+        let bounds = if empty {
+            None
+        } else {
+            blob_xy_envelope(&blob)?
+        };
+        Ok((bounds, empty))
+    });
+    match (&bulk, &triggers) {
+        (Ok((a, a_empty)), Ok((b, b_empty))) => {
+            assert_eq!((bits(*a), a_empty), (bits(*b), b_empty));
+        }
+        (Err(a), Err(b)) => assert_eq!(a.to_string(), b.to_string()),
+        _ => panic!("bulk {bulk:?}, triggers {triggers:?}"),
+    }
+
+    let scan = geopackage_core::curve::scan(&blob[offset..]);
+    tc.event(match (&scan, &bulk) {
+        (Ok(_), _) => "readable",
+        (Err(_), Ok(_)) => "fault not reached",
+        (Err(_), Err(_)) => "fault reached",
+    });
+    match scan {
+        Ok(scan) => {
+            let (_, empty) = bulk.unwrap();
+            assert_eq!(empty, scan.empty);
+        }
+        // A fault is passed over only after a finite coordinate has shown that
+        // the geometry is not empty, and only with a header envelope to use.
+        Err(_) => {
+            if let Ok((bounds, empty)) = bulk {
+                assert!(!empty);
+                assert_eq!(bounds, Some([1.0, 2.0, 3.0, 4.0]));
+            }
+        }
+    }
+}
+
+/// The body is read as far as its first finite coordinate, and the coordinate
+/// sequence that holds it must be complete.
+#[test]
+fn a_fault_after_the_first_finite_coordinate_is_not_reached() {
+    let ring = |x: f64| LineString::from(vec![(x, 0.0), (x + 1.0, 0.0), (x, 1.0), (x, 0.0)]);
+    let geometry: Geometry<f64> = MultiPolygon::new(vec![
+        Polygon::new(ring(0.0), vec![]),
+        Polygon::new(ring(5.0), vec![]),
+    ])
+    .into();
+    let (blob, envelope) = encode_gpb(&geometry, 4326).unwrap();
+    let (_, offset) = parse_header(&blob).unwrap();
+    // The multipolygon's header, then the first polygon: 9 + 4 + 4 * 16.
+    let first_polygon = offset + 9 + 9 + 4 + 64;
+
+    for cut in first_polygon..blob.len() {
+        let cut = &blob[..cut];
+        assert_eq!(blob_envelope_and_empty(cut).unwrap(), (envelope, false));
+        assert!(!blob_is_empty(cut).unwrap());
+        let bare = with_header(cut, &Envelope::None);
+        blob_envelope_and_empty(&bare).unwrap_err();
+    }
+    for cut in offset..first_polygon {
+        blob_envelope_and_empty(&blob[..cut]).unwrap_err();
+        blob_is_empty(&blob[..cut]).unwrap_err();
+    }
+}
+
 /// The coordinate dimensions of a hand-built WKB body.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Dims {

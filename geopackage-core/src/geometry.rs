@@ -353,47 +353,60 @@ pub fn blob_xy_envelope(blob: &[u8]) -> Result<Option<[f64; 4]>, GeometryError> 
 
 /// Returns `true` if a GPB blob's geometry is empty.
 ///
-/// Checks the header's empty flag first, in constant time, and traverses the
-/// body only when the flag is not set. A geometry with no finite coordinate is
-/// empty whatever the flag says. `ST_IsEmpty` uses this.
+/// Checks the header's empty flag first, and reads the body only when the flag
+/// is not set, as far as its first finite coordinate. A geometry with no finite
+/// coordinate is empty whatever the flag says. `ST_IsEmpty` uses this.
+///
+/// This does not check that the rest of the body can be read. Use
+/// [`crate::curve::scan`] for that.
 ///
 /// # Errors
 ///
-/// [`GeometryError`] if the header or the body cannot be read.
+/// [`GeometryError`] if the header cannot be read, or the body cannot be read
+/// as far as its first finite coordinate.
 pub fn blob_is_empty(blob: &[u8]) -> Result<bool, GeometryError> {
     let (header, _) = gpb::parse_header(blob)?;
     if header.empty {
         return Ok(true);
     }
-    Ok(body_xy_bounds(blob)?.is_none())
+    Ok(!body_has_finite_coord(blob)?)
 }
 
-/// Returns the XY bounds of a GPB blob and whether it is empty, from a single
-/// traversal.
+/// Returns the XY bounds of a GPB blob and whether it is empty, reading the
+/// body at most once.
 ///
 /// The bulk index build needs both values, and they must agree with what the
-/// `ST_IsEmpty`-guarded triggers would have indexed. Calling
-/// [`blob_is_empty`] and [`blob_xy_envelope`] separately would traverse the
-/// body twice. This function decides emptiness from the traversal, and uses
-/// the header envelope for the bounds when there is one.
+/// `ST_IsEmpty`-guarded triggers would have indexed: the results, errors
+/// included, are those of [`blob_is_empty`] and then [`blob_xy_envelope`].
+/// With a header envelope, the body is read as far as its first finite
+/// coordinate, which shows that the geometry is not empty. Without one, the
+/// whole body is read for the bounds.
 ///
 /// # Errors
 ///
-/// [`GeometryError`] if the header or the body cannot be read.
+/// [`GeometryError`] if the header cannot be read, or the body cannot be read
+/// as far as this function reads it.
 #[hotpath::measure(label = "geometry::blob_envelope_and_empty")]
 pub fn blob_envelope_and_empty(blob: &[u8]) -> Result<(Option<[f64; 4]>, bool), GeometryError> {
     let (header, _) = gpb::parse_header(blob)?;
     if header.empty {
         return Ok((None, true));
     }
-    let Some(body_bounds) = body_xy_bounds(blob)? else {
-        return Ok((None, true));
-    };
     let bounds = match header.envelope.xy_bounds() {
-        Some((min_x, max_x, min_y, max_y)) => [min_x, max_x, min_y, max_y],
-        None => body_bounds,
+        Some((min_x, max_x, min_y, max_y)) => {
+            body_has_finite_coord(blob)?.then_some([min_x, max_x, min_y, max_y])
+        }
+        None => body_xy_bounds(blob)?,
     };
-    Ok((Some(bounds), false))
+    Ok((bounds, bounds.is_none()))
+}
+
+/// Returns `true` if a GPB blob's body has a finite coordinate, reading no
+/// further than the first.
+fn body_has_finite_coord(blob: &[u8]) -> Result<bool, GeometryError> {
+    let (_, offset) = gpb::parse_header(blob)?;
+    // `parse_header` guarantees `offset <= blob.len()`.
+    crate::curve::has_finite_coord(blob.get(offset..).unwrap_or_default())
 }
 
 /// Traverses a GPB blob's body for its XY bounds, non-linear types included.

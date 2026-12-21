@@ -760,8 +760,8 @@ impl GeoPackage {
 
     /// Reads the GPB header and walks the WKB body of every geometry in each
     /// feature layer. Returns the layers with a geometry that cannot be read,
-    /// which the index audit skips: it reads the same geometries and would
-    /// stop at the first such one.
+    /// which the index audit skips: it reads the same geometries and can stop
+    /// at such a one.
     fn validate_geometries(
         &self,
         missing: &[String],

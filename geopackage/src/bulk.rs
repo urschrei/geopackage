@@ -444,15 +444,15 @@ pub(crate) fn table_row_count(conn: &Connection, table: &str) -> Result<usize> {
 /// It computes in a single parse what the previous SQL scan computed with five
 /// `ST_*` calls per row. The blob is known to be non-NULL, because the query's
 /// `WHERE {c} NOT NULL` excludes NULLs. Emptiness is decided exactly as
-/// `ST_IsEmpty` decides it: by the header empty flag, or else a body traversal.
-/// The bounds come from the header envelope when present and from the body
-/// otherwise, exactly as `ST_MinX`/`ST_MaxX`/`ST_MinY`/`ST_MaxY` do. The
-/// returned set is therefore identical to the one the old scan produced.
+/// `ST_IsEmpty` decides it: by the header empty flag, or else by whether the
+/// body has a finite coordinate. The bounds come from the header envelope when
+/// present and from the body otherwise, exactly as
+/// `ST_MinX`/`ST_MaxX`/`ST_MinY`/`ST_MaxY` do. The returned set is therefore
+/// identical to the one the triggers produce.
 fn envelope_of(blob: &[u8]) -> std::result::Result<Option<[f64; 4]>, geopackage_core::Error> {
-    // `ST_IsEmpty` traverses the body whenever the header flag is unset, so a
-    // faithful set requires the same traversal here rather than trusting a
-    // present header envelope. That traversal also yields the bounds for a blob
-    // whose header has no envelope, so one walk serves both purposes.
+    // A header envelope does not show that the geometry has a coordinate, so
+    // the body is still read as far as its first finite one, as `ST_IsEmpty`
+    // reads it.
     let (bounds, _) = geometry::blob_envelope_and_empty(blob)?;
     Ok(bounds)
 }

@@ -11,9 +11,12 @@
 //! other envelope-less blobs, the functions fall back to a full traversal of
 //! the WKB body through [`geopackage_core::geometry::GpbGeometry`]. That
 //! handles every geometry type the georust `wkb` crate can read, in all byte
-//! orders and any Z/M variant. `ST_IsEmpty` reports emptiness from the same
-//! wrapper, using the header's empty flag, the NaN empty-point convention, and
-//! geometries with zero coordinates.
+//! orders and any Z/M variant.
+//!
+//! `ST_IsEmpty` returns 1 for a geometry with the header's empty flag or with
+//! no finite coordinate, which covers the NaN empty-point convention and
+//! geometries with zero coordinates. It reads the body as far as the first
+//! finite coordinate, so it does not report a fault after that point.
 //!
 //! `ST_EnvIntersects(geom, minx, miny, maxx, maxy)` has the name and arguments
 //! of GDAL's function. It returns 1 if the geometry's envelope intersects the
