@@ -93,8 +93,19 @@ pub struct Layer<'a> {
 #[derive(Debug, Clone)]
 pub(crate) struct Projection {
     value_columns: Vec<Column>,
+    /// The names of [`Self::value_columns`], in the same order.
     value_column_names: Arc<[String]>,
     geometry: bool,
+}
+
+impl Projection {
+    fn new(value_columns: Vec<Column>, geometry: bool) -> Self {
+        Self {
+            value_column_names: value_columns.iter().map(|c| c.name.clone()).collect(),
+            value_columns,
+            geometry,
+        }
+    }
 }
 
 impl<'a> Layer<'a> {
@@ -212,11 +223,7 @@ impl<'a> Layer<'a> {
             .cloned()
             .collect();
         let geometry = geometry_name.is_some_and(|g| columns.contains(&g.as_str()));
-        self.projection = Some(Projection {
-            value_column_names: value_columns.iter().map(|c| c.name.clone()).collect(),
-            value_columns,
-            geometry,
-        });
+        self.projection = Some(Projection::new(value_columns, geometry));
         Ok(self)
     }
 
@@ -234,11 +241,7 @@ impl<'a> Layer<'a> {
             .projection
             .as_ref()
             .map_or_else(|| self.value_columns.clone(), |p| p.value_columns.clone());
-        self.projection = Some(Projection {
-            value_column_names: value_columns.iter().map(|c| c.name.clone()).collect(),
-            value_columns,
-            geometry: false,
-        });
+        self.projection = Some(Projection::new(value_columns, false));
         self
     }
 
