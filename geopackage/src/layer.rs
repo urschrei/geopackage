@@ -337,9 +337,13 @@ impl<'a> Layer<'a> {
     /// [`Error::NoGeometryColumn`] if the layer has no geometry column.
     #[hotpath::measure(label = "Layer::features_in")]
     pub fn features_in(&self, bbox: BoundingBox) -> Result<Features> {
-        let (sql, geom_idx, uses_rtree) = self.features_in_plan()?;
+        let BoxQuery {
+            sql,
+            geom_idx,
+            search,
+        } = self.box_query()?;
         let bbox = bbox.for_query();
-        self.execute(&sql, box_params(bbox, uses_rtree), geom_idx, Some(bbox))
+        self.execute(&sql, search.params(bbox), geom_idx, Some(bbox))
     }
 
     /// Returns the SQL [`Self::features_in`] runs: an RTree join when a usable
@@ -351,7 +355,7 @@ impl<'a> Layer<'a> {
     /// placeholders for the query box: max x, min x, max y and min y for the
     /// RTree form, and min x, min y, max x and max y for the full scan.
     pub fn features_in_sql(&self) -> Result<String> {
-        Ok(self.features_in_plan()?.0)
+        Ok(self.box_query()?.sql)
     }
 
     /// Iterates the features matching a caller-supplied `WHERE` clause.
@@ -412,9 +416,13 @@ impl<'a> Layer<'a> {
     ///
     /// [`Error::NoGeometryColumn`] if the layer has no geometry column.
     pub fn cursor_in(&self, bbox: BoundingBox) -> Result<FeatureCursor<'_>> {
-        let (sql, geom_idx, uses_rtree) = self.features_in_plan()?;
+        let BoxQuery {
+            sql,
+            geom_idx,
+            search,
+        } = self.box_query()?;
         let bbox = bbox.for_query();
-        self.prepare_cursor(&sql, box_params(bbox, uses_rtree), geom_idx, Some(bbox))
+        self.prepare_cursor(&sql, search.params(bbox), geom_idx, Some(bbox))
     }
 
     /// Opens a streaming `WHERE` query: the same rows as [`Self::select`],
@@ -498,26 +506,42 @@ impl<'a> Layer<'a> {
         ))
     }
 
-    fn features_in_plan(&self) -> Result<(String, Option<usize>, bool)> {
+    /// Returns how a bounding-box query on this layer finds its candidates.
+    pub(crate) fn box_search(&self) -> Result<BoxSearch> {
+        Ok(if self.has_spatial_index()? {
+            BoxSearch::Index
+        } else {
+            BoxSearch::Scan
+        })
+    }
+
+    /// Builds the query [`Self::features_in`] and [`Self::cursor_in`] run.
+    fn box_query(&self) -> Result<BoxQuery> {
         let Some(geom) = &self.geometry_column else {
             return Err(Error::NoGeometryColumn {
                 table_name: self.table_name.clone(),
             });
         };
-        if self.has_spatial_index()? {
-            let (sql, geom_idx) = self.rtree_select(geom)?;
-            Ok((sql, geom_idx, true))
-        } else {
-            // As `rtree_select`: needed for the exact filter regardless.
-            let (sql, geom_idx) = self.base_select(true)?;
-            // Tested in SQL, so that SQLite does not read the other columns of
-            // a row outside the box.
-            let sql = format!(
-                "{sql} WHERE ST_EnvIntersects({}, ?1, ?2, ?3, ?4)",
-                quote(&geom.column_name)?
-            );
-            Ok((sql, geom_idx, false))
-        }
+        let search = self.box_search()?;
+        let (sql, geom_idx) = match search {
+            BoxSearch::Index => self.rtree_select(geom)?,
+            BoxSearch::Scan => {
+                // As `rtree_select`: needed for the exact filter regardless.
+                let (sql, geom_idx) = self.base_select(true)?;
+                // Tested in SQL, so that SQLite does not read the other columns
+                // of a row outside the box.
+                let sql = format!(
+                    "{sql} WHERE ST_EnvIntersects({}, ?1, ?2, ?3, ?4)",
+                    quote(&geom.column_name)?
+                );
+                (sql, geom_idx)
+            }
+        };
+        Ok(BoxQuery {
+            sql,
+            geom_idx,
+            search,
+        })
     }
 
     /// Returns the `fid` select/join expression: the primary-key column when
@@ -797,30 +821,48 @@ impl GeoPackage {
     }
 }
 
-/// Returns the parameters for the box placeholders of
-/// [`Layer::features_in_sql`].
-fn box_params(bbox: BoundingBox, uses_rtree: bool) -> Vec<rusqlite::types::Value> {
-    use rusqlite::types::Value as Sql;
-    if uses_rtree {
-        // SQLite's RTree coerces bound f64 constraints to f32, and at
-        // sub-normal magnitudes that coercion is not conservative: a
-        // truly-intersecting candidate can be excluded before the f64 re-test
-        // runs. Widen each bound one f32 ULP outward before binding; the exact
-        // f64 re-filter restores precision.
-        vec![
-            Sql::Real(widen_up(bbox.max_x)),
-            Sql::Real(widen_down(bbox.min_x)),
-            Sql::Real(widen_up(bbox.max_y)),
-            Sql::Real(widen_down(bbox.min_y)),
-        ]
-    } else {
-        vec![
-            Sql::Real(bbox.min_x),
-            Sql::Real(bbox.min_y),
-            Sql::Real(bbox.max_x),
-            Sql::Real(bbox.max_y),
-        ]
+/// How a bounding-box query finds its candidate rows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BoxSearch {
+    /// Through the RTree spatial index.
+    Index,
+    /// By testing every row, on a layer with no usable index.
+    Scan,
+}
+
+impl BoxSearch {
+    /// Returns the parameters for the box placeholders of
+    /// [`Layer::features_in_sql`].
+    fn params(self, bbox: BoundingBox) -> Vec<rusqlite::types::Value> {
+        use rusqlite::types::Value as Sql;
+        match self {
+            // SQLite's RTree coerces bound f64 constraints to f32, and at
+            // sub-normal magnitudes that coercion is not conservative: a
+            // truly-intersecting candidate can be excluded before the f64
+            // re-test runs. Widen each bound one f32 ULP outward before
+            // binding; the exact f64 re-filter restores precision.
+            Self::Index => vec![
+                Sql::Real(widen_up(bbox.max_x)),
+                Sql::Real(widen_down(bbox.min_x)),
+                Sql::Real(widen_up(bbox.max_y)),
+                Sql::Real(widen_down(bbox.min_y)),
+            ],
+            Self::Scan => vec![
+                Sql::Real(bbox.min_x),
+                Sql::Real(bbox.min_y),
+                Sql::Real(bbox.max_x),
+                Sql::Real(bbox.max_y),
+            ],
+        }
     }
+}
+
+/// A bounding-box query over a layer, without its parameters.
+struct BoxQuery {
+    sql: String,
+    /// The index of the geometry column in a row, for the exact re-test.
+    geom_idx: Option<usize>,
+    search: BoxSearch,
 }
 
 /// Qualifies an identifier with an optional table prefix, quoting it.
