@@ -1,9 +1,9 @@
 # Arrow read: what is left against GDAL
 
-Working notes for the next round of work on `Layer::read_arrow`. Figures are
-from the benchmark page (`roadmap/benchmarks/README.md`): `main` at 24707b4
-against GDAL 3.13.3, on the dataset subsets, Fly.io `performance-8x`,
-medians of 3, in milliseconds.
+Working notes for the next round of work on `Layer::read_arrow`. The figures
+in this section are from before that work: `main` at 24707b4 against GDAL
+3.13.3, on the dataset subsets, Fly.io `performance-8x`, medians of 3, in
+milliseconds. The [benchmark page](benchmarks/README.md) has the current ones.
 
 | | `buildings` | GDAL | `rivers` | GDAL | `admin` | GDAL |
 |---|---|---|---|---|---|---|

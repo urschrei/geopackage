@@ -1,6 +1,6 @@
 # Benchmarks
 
-geopackage at `main` 24707b4 (after 0.11.0) against GDAL 3.13.3, on subsets
+geopackage at `main` 7d35def (after 0.14.4) against GDAL 3.13.3, on subsets
 of three published datasets.
 
 ## Machine and software
@@ -27,35 +27,41 @@ wrote from the published data.
 
 ## Results
 
-Median of 3 runs, in milliseconds. The two sides ran in alternating order.
+Median of 5 runs, in milliseconds. The two sides ran in alternating order.
+Figures vary between runs of the whole table: against a run of 3 on the same
+machine a few minutes earlier, 53 of the 60 are within 10%, and the furthest
+is this crate's `admin` write with an index, 695 ms here and 532 ms there.
 
 | operation | `buildings`, geopackage | GDAL | `rivers`, geopackage | GDAL | `admin`, geopackage | GDAL |
 |---|---|---|---|---|---|---|
-| scalar read | 603 | 785 | 859 | 917 | 253 | 245 |
-| Arrow read | 158 | 152 | 269 | 191 | 351 | 607 |
-| Arrow read, one thread | 331 | 331 | 623 | 530 | 340 | 605 |
-| box query, no index | 216 | 173 | 202 | 178 | 95 | 98 |
-| index build | 1,315 | 2,047 | 982 | 1,841 | 165 | 115 |
-| box query, indexed | 9.6 | 14.6 | 48.4 | 56.7 | 2.4 | 5.3 |
-| write | 1,914 | 2,355 | 1,850 | 2,188 | 515 | 782 |
-| write, index built during the write | 2,733 | 3,504 | 2,457 | 3,006 | 519 | 698 |
-| copy | 1,999 | 2,551 | 2,106 | 2,351 | 662 | 1,200 |
+| scalar read | 628 | 804 | 922 | 1,027 | 254 | 246 |
+| Arrow read | 120 | 154 | 208 | 209 | 356 | 631 |
+| Arrow read, one thread | 317 | 342 | 596 | 570 | 342 | 619 |
+| Arrow read, geometry and one column | 95 | 143 | 103 | 138 | 283 | 533 |
+| box query, no index | 207 | 176 | 201 | 182 | 96 | 98 |
+| index build | 1,242 | 2,185 | 1,036 | 2,112 | 137 | 122 |
+| box query, indexed | 10.2 | 15.2 | 49.1 | 61.3 | 2.5 | 5.5 |
+| write | 1,936 | 2,579 | 2,140 | 2,430 | 512 | 797 |
+| write, index built during the write | 2,811 | 3,791 | 2,673 | 3,259 | 695 | 810 |
+| copy | 2,254 | 2,676 | 2,167 | 2,500 | 615 | 1,240 |
 
 Peak resident memory, median of the same runs, in MiB:
 
 | operation | `buildings`, geopackage | GDAL | `rivers`, geopackage | GDAL | `admin`, geopackage | GDAL |
 |---|---|---|---|---|---|---|
-| Arrow read | 77 | 140 | 92 | 134 | 240 | 406 |
-| index build | 105 | 89 | 79 | 86 | 24 | 62 |
-| write | 205 | 267 | 211 | 234 | 290 | 406 |
-| copy | 15 | 92 | 19 | 93 | 129 | 243 |
+| Arrow read | 58 | 144 | 75 | 135 | 240 | 407 |
+| index build | 105 | 91 | 79 | 87 | 24 | 63 |
+| write | 203 | 268 | 209 | 235 | 290 | 407 |
+| copy | 13 | 93 | 17 | 95 | 130 | 244 |
 
 What each side does:
 
 - **Scalar read**: read every feature and build its geometry.
   [`Layer::cursor`] and `Geometry::to_geo`; `OGR_L_GetNextFeature`.
 - **Arrow read**: consume every batch of the layer. [`Layer::read_arrow`];
-  `OGR_L_GetArrowStream`. Both use up to 4 threads by default.
+  `OGR_L_GetArrowStream`. Both use up to 4 threads by default. The read of
+  the geometry and one column uses [`Layer::with_columns`];
+  `OGR_L_SetIgnoredFields`.
 - **Box query**: read every feature in the box and build its geometry. The
   boxes are San Francisco (6,483 features), part of East Africa (27,907) and
   western Europe (101). [`Layer::cursor_in`] returns the features whose
@@ -74,6 +80,7 @@ What each side does:
 
 [`Layer::cursor`]: https://docs.rs/geopackage/latest/geopackage/struct.Layer.html#method.cursor
 [`Layer::read_arrow`]: https://docs.rs/geopackage/latest/geopackage/struct.Layer.html#method.read_arrow
+[`Layer::with_columns`]: https://docs.rs/geopackage/latest/geopackage/struct.Layer.html#method.with_columns
 [`Layer::cursor_in`]: https://docs.rs/geopackage/latest/geopackage/struct.Layer.html#method.cursor_in
 [`Layer::create_spatial_index`]: https://docs.rs/geopackage/latest/geopackage/struct.Layer.html#method.create_spatial_index
 [`Layer::write_arrow`]: https://docs.rs/geopackage/latest/geopackage/struct.Layer.html#method.write_arrow
@@ -87,7 +94,7 @@ makes the subsets, and runs the benchmark at a local jj revision:
 scripts/bench_fly.sh setup     # once: the app and the data volume
 scripts/bench_fly.sh start
 scripts/bench_fly.sh upload    # or `fetch`, to download the datasets
-scripts/bench_fly.sh bench @   # the working copy
+scripts/bench_fly.sh bench @ 5 # the working copy, 5 runs
 scripts/bench_fly.sh stop
 ```
 
