@@ -214,6 +214,34 @@ fn from_micros_since_epoch_accepts_exactly_the_representable_instants(tc: hegel:
     }
 }
 
+/// `format_strict` writes the millisecond at or before the UTC instant, or
+/// fails where that instant or the time of day is out of range. The oracle
+/// reaches the instant through the epoch for every value, including those
+/// already in UTC.
+#[hegel::test]
+fn format_strict_writes_the_floored_utc_instant(tc: hegel::TestCase) {
+    let mut dt = draw_datetime(&tc);
+    if tc.draw(generators::booleans()) {
+        dt.offset_minutes = Some(0);
+    }
+    // A time of day built field by field, which can be out of range.
+    if tc.draw(generators::weighted_booleans(0.2)) {
+        dt.hour = tc.draw(generators::integers::<u8>());
+        dt.minute = tc.draw(generators::integers::<u8>());
+        dt.second = tc.draw(generators::integers::<u8>());
+        dt.nanosecond = tc.draw(generators::integers::<u32>());
+    }
+    let expected = dt
+        .micros_since_epoch()
+        .and_then(|micros| DateTime::from_micros_since_epoch(micros.div_euclid(1_000) * 1_000))
+        .map(|utc| utc.to_string());
+    let text = dt.format_strict();
+    assert_eq!(text, expected);
+    if let Ok(text) = text {
+        assert_eq!(DateTime::parse_strict(&text).unwrap().to_string(), text);
+    }
+}
+
 /// A date formats as `YYYY-MM-DD`, and `Date::parse` reads that back.
 #[hegel::test]
 fn a_date_formats_and_parses_back(tc: hegel::TestCase) {
