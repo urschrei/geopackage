@@ -4,10 +4,10 @@ In this tutorial we start from an empty directory and build a GeoPackage file
 containing four cities. We query it by bounding box from Rust, then inspect it
 from the shell with the `gpkg` command-line tool.
 
-You need a Rust toolchain, version 1.95 or newer, and an SQLite to link
-against. On Linux (install `libsqlite3-dev` or your distribution's equivalent)
-and macOS that is the system library. On Windows, use the vendored copy via the
-`bundled` feature (see the [introduction](../introduction.md#installation)).
+This tutorial requires Rust 1.95 or newer, and SQLite. On Linux (install
+`libsqlite3-dev` or your distribution's equivalent) and macOS that is the
+system library. On Windows, use the vendored copy via the `bundled` feature
+(see the [introduction](../introduction.md#installation)).
 
 ## Create the project
 
@@ -51,8 +51,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-`GeoPackage::create` fails rather than overwrite an existing file, so we delete
-the previous file before each run. That way every run starts from nothing:
+`GeoPackage::create` fails if the file exists, so we delete it before each run:
 
 ```console
 $ rm -f cities.gpkg && cargo run
@@ -71,14 +70,12 @@ $ ls
 Cargo.lock  Cargo.toml  cities.gpkg  src  target
 ```
 
-`cities.gpkg` is a single file, with no `-wal` or `-shm` files beside it. This
-is the library's default, so you can hand the file to someone else as it is.
+The GeoPackage is a single file, ready to share.
 
 ## Define a layer
 
-The file has no layers yet, so it contains nothing. Next we declare a table
-called `cities` with a text column, an integer column and a point geometry
-column in EPSG:4326.
+The file is empty. Next we declare a table called `cities` with a text column,
+an integer column and a point geometry column in EPSG:4326.
 
 Add the two new `use` lines and the `create_layer` call, so that `main.rs`
 reads:
@@ -114,8 +111,7 @@ created layer "cities"
 
 `create_layer` also built an empty RTree spatial index on the geometry column,
 which we will use shortly. [The spatial index](../explanation/spatial-index.md)
-explains why the index is built now, while empty, rather than after the rows
-arrive.
+explains why the index is built before the rows arrive.
 
 ## Write four cities
 
@@ -181,14 +177,12 @@ wrote 4 features
 ```
 
 The values in each `NewFeature` follow the order in which the columns were
-declared. The geometry and the feature id are not in that list. Each is handled
-separately.
+declared. The geometry and feature id are handled separately.
 
 ## Query by bounding box
 
-Rather than read every city back, let's ask a spatial question. `features_in`
-returns the rows whose geometry intersects a box given in the layer's own
-coordinates.
+Next, a spatial query. `features_in` returns the rows whose geometry intersects
+a box given in the layer's own coordinates.
 
 Add `BoundingBox` to the import list, and add the loop after the write:
 
@@ -262,22 +256,19 @@ features in the box:
   Dublin: 592713
 ```
 
-Only Dublin came back, although we wrote four cities. The box spans one degree
-of longitude west of Greenwich and one degree of latitude north of 53, and
-Dublin is the only one of our cities inside it. The spatial index that
-`create_layer` built answered the query. A layer without an index returns
-exactly the same rows from a full scan.
+Only Dublin is inside the box, which runs from 7 to 6 degrees west and 53 to 54
+degrees north. The spatial index that `create_layer` built answered the query.
+A full scan returns the same rows.
 
 ## Read the geometries back
 
-So far we have read back the name and population, but not the point itself. A
-feature returns its geometry lazily. `feature.geometry()` parses the stored
-blob into a wrapper over its bytes, and `to_geo` on that wrapper converts it to
-an owned
+So far we have read back the name and population. Next, the point. A feature
+returns its geometry lazily. `feature.geometry()` parses the stored blob into a
+wrapper over its bytes, and `to_geo` on that wrapper converts it to an owned
 [`geo_types::Geometry`](https://docs.rs/geo-types/latest/geo_types/geometry/enum.Geometry.html).
 This mirrors the write side, which accepted our `geo_types::Point` values
-directly. `to_geo` returns an `Option` because a GeoPackage can hold curve
-types that `geo-types` cannot represent. Our points are not among them.
+directly. `to_geo` returns an `Option` because a GeoPackage can contain curve
+types that `geo-types` cannot represent.
 
 Extend the loop body to fetch the location:
 
@@ -355,10 +346,9 @@ features in the box:
   Dublin: 592713 at -6.26, 53.35
 ```
 
-The point comes back exactly as we wrote it. You don't have to convert,
-though. An algorithm written against the `geo-traits` interfaces can read
-coordinates directly from the wrapper, without ever creating an owned geometry.
-The [geometry chapter](../explanation/geometry.md) covers this.
+The point comes back exactly as we wrote it. Algorithms written against
+`geo-traits` can also read coordinates directly from the wrapper. The [geometry
+chapter](../explanation/geometry.md) covers this.
 
 ## Look at the file from outside
 
@@ -395,11 +385,9 @@ extensions:
   gpkg_rtree_index                   cities.geom            implemented [write-only]
 ```
 
-`rows: 4` matches what our program reported, and `index:
-current` is the spatial index we never named: `create_layer` built it, and it
-uses the GeoPackage 1.4 trigger set. We never declared the `fid` and `geom`
-columns either. `fid` is the default primary key and `geom` the default
-geometry column name. You can change both with
+`rows: 4` matches what our program reported. `index: current` is the spatial
+index that `create_layer` built. `fid` and `geom` are the default primary key
+and geometry column names. You can change both with
 [`TableSchemaBuilder`](https://docs.rs/geopackage/latest/geopackage/struct.TableSchemaBuilder.html).
 
 Let's also check that the file is well formed:

@@ -14,7 +14,7 @@ Processing algorithms. To install it, see
 | Changelog | [`qgis-plugin/CHANGELOG.md`](https://github.com/urschrei/geopackage/blob/main/qgis-plugin/CHANGELOG.md) |
 | Status | Experimental |
 
-The zip holds compiled code for each platform it supports. A file is chosen
+The zip contains compiled code for each platform it supports. A file is chosen
 when the plugin loads.
 
 | Platform | `geopackage_rs` module | Native provider |
@@ -47,7 +47,7 @@ results.
 | Python (`gpkg_toolkit/data_provider.py`) | Otherwise, including every QGIS 3 |
 
 The *GeoPackage Toolkit* tab of the *Log Messages* panel names the
-implementation in use, and why the native one isn't used.
+implementation in use, and the reason.
 
 | Environment variable | Effect |
 |---|---|
@@ -61,7 +61,7 @@ implementation in use, and why the native one isn't used.
 | Bounding box | The layer's RTree, then QGIS's exact-intersection test when asked |
 | One feature id, or several | `fid = <id>`, or `fid IN (...)` |
 | Subset string | An SQLite `WHERE` clause, as in OGR. An invalid one is rejected when it is set |
-| Attributes without geometry | A column projection: unread columns and geometry are not fetched |
+| Attributes without geometry | A column projection: only the requested columns are read |
 | Filter expression | Evaluated by QGIS on the rows read |
 | Destination CRS, limit, order by, distance within | As QGIS's core providers serve them |
 
@@ -73,10 +73,10 @@ implementation in use, and why the native one isn't used.
 | Change attribute values, geometries | Yes |
 | Add, delete, rename fields | No |
 
-Each edit call is one transaction. A geometry is converted to the column's
-type, as multi, and given or stripped of Z and M, on the way in. A commit
-writes through the library, which keeps the spatial index and the extent
-up to date.
+Each edit call is one transaction. Geometries are converted to the column's
+type before writing: single to multi, with Z and M added or removed. A commit
+writes through the library, which keeps the spatial index and the extent up to
+date.
 
 ## Algorithms
 
@@ -97,7 +97,7 @@ Fields of `OUTPUT`: `severity` (`error`, `warning` or `advisory`), `code`,
 algorithm here that makes the repair.
 
 Outputs: `ERRORS`, `WARNINGS`, `ADVISORIES`, the number of findings of each
-severity. The findings are this library's checks, not the OGC test suite's.
+severity. The findings come from this library's checks.
 
 ### Repair spatial indexes (`repairspatialindexes`)
 
@@ -153,7 +153,7 @@ Group: Inspect and repair. Read-only.
 
 Fields of `OUTPUT`: `name`, `table_name`, `column_name`, `scope`, `support`,
 `definition`. `support` is `implemented`, `known` (recognised, not
-implemented; writes to a table it covers are refused when its scope is
+implemented; writes to a table it covers are rejected when its scope is
 `read-write`), `removed` (withdrawn from the standard) or `unrecognised`.
 
 ### Sample coverage at points (`samplecoverage`)
@@ -207,11 +207,10 @@ Fields of `OUTPUT`: `coverage`, `zoom`, `tile_column`, `tile_row`,
 
 Output: `FAILURES`, the number of failing tiles.
 
-A tile fails when it contains a NaN or infinite value, which the
-GeoPackage standard does not allow in a coverage
-([Requirement 21](explanation/coverages.md#requirement-21)), or when it
-cannot be read. *Validate GeoPackage* reads only the header of each tile,
-so it does not make this check.
+A tile fails when it contains a NaN or infinite value, which the GeoPackage
+standard does not allow in a coverage ([Requirement
+21](explanation/coverages.md#requirement-21)), or when it cannot be read.
+*Validate GeoPackage* checks only the header of each tile.
 
 ### Export layer to GeoPackage (`exportlayer`)
 

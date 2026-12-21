@@ -7,9 +7,8 @@ the rest of the Arrow ecosystem.
 
 ## Enable the feature
 
-The columnar paths are off by default, because they add the `arrow-array` and
-`arrow-schema` dependencies, which you don't need if you only use the scalar
-API:
+The columnar paths are an optional feature, which adds the `arrow-array` and
+`arrow-schema` dependencies:
 
 ```console
 $ cargo add geopackage --features arrow
@@ -57,12 +56,12 @@ Three variants take filters. All three are single-threaded:
 
   It uses the RTree index if the layer has one, and a full scan if not. Either
   way, it re-tests every candidate against its true `f64` envelope. The
-  candidate set is fixed when the read is opened, so a row inserted while you
-  are still pulling batches is not returned.
+  candidate set is fixed when the read is opened, so rows inserted during the
+  read are excluded.
 
 - To filter on attributes, use `read_arrow_where`, which appends a raw SQL
-  `WHERE` clause. The library trusts the clause and does not parse or sanitise
-  it. Its placeholders are `?1` to `?N`, bound in slice order:
+  `WHERE` clause. The clause goes to SQLite as written, so build it only from
+  trusted input. Its placeholders are `?1` to `?N`, bound in slice order:
 
   ```rust,no_run
   # fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -104,9 +103,8 @@ two chain onto any options value.
 - `threads` defaults to `min(4, available parallelism)`. Set it to `1` to keep
   the read on your own thread. The read uses threads only when the database is
   a file, the connection has no open transaction, and the primary key spans at
-  least two batches of values. Otherwise it
-  runs single-threaded rather than failing. On threads, a batch holds fewer
-  rows where the key has gaps.
+  least two batches of values. Otherwise it runs single-threaded. On threads, a
+  batch contains fewer rows where the key has gaps.
 - `max_batch_bytes` limits the geometry bytes in one batch, and defaults to
   `min(INT32_MAX, RAM / 4)`. The geometry column's Arrow offsets are 32-bit, so
   2 GB is a hard ceiling. A batch that would cross the limit is emitted with
@@ -159,7 +157,7 @@ Here the geometry column is declared with its source type. A layer built from
 an Arrow schema alone gets `GEOMETRY`, because the GeoArrow WKB encoding does
 not record a specific type.
 
-## Then
+## See also
 
 - Each batch is a separate query, paginated on the primary key, so a
   concurrent writer can change the table between batches. If you need one

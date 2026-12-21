@@ -21,8 +21,8 @@ Until 1.0, the API may change between minor versions.
 > Notwithstanding the test suite details below, you should consider the current
 > state of these crates as "research preview":
 > you should NOT use them for critical data – anything might happen. Please open
-> an issue if you encounter an error or see bad perf. Issues are answered by me (human).
-> Pull requests are currently not welcome.
+> an issue if you encounter an error or see bad perf. Issues are answered by a human.
+> Pull requests are not currently welcome.
 
 ## Install
 

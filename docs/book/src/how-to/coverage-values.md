@@ -7,8 +7,8 @@ infinite samples.
 
 ## Enable the feature
 
-The decoders are off by default, because they add the `tiff` and `png`
-dependencies, which you don't need if you only read coverages as bytes:
+The decoders are an optional feature, which adds the `tiff` and `png`
+dependencies:
 
 ```console
 $ cargo add geopackage --features coverage-samples
@@ -35,10 +35,9 @@ match coverage.value_at(zoom, 1250.0, 4875.0, Interpolation::Bilinear)? {
 # Ok(()) }
 ```
 
-`None` means that there is no value: the position is outside the extent, the
-coverage stores no tile there, or a sample the lookup needs is the coverage's
-`data_null`. A bilinear lookup needs the four samples around the position, so
-one null among them gives `None`, as does a missing tile next to the position.
+`None` means that the position is outside the extent, its tile is missing, or a
+required sample is `data_null`. A bilinear lookup requires all four surrounding
+samples.
 
 ## Look up many positions
 
@@ -66,17 +65,17 @@ and the lookup follows it:
 
 - `grid-value-is-center`, the default: the sample is at the centre of the cell.
 - `grid-value-is-corner`: the sample is at the lower-left corner of the cell.
-  The extension does not name the corner, and this library reads the
-  lower-left, as NGA's implementation does.
+  The extension leaves the corner unspecified; this library uses the
+  lower-left.
 - `grid-value-is-area`: the value holds across the whole cell, so a bilinear
   lookup returns the cell's value, as a nearest lookup does.
 
-An encoding the extension does not define is read as the default.
+Unknown encodings are read as the default.
 
 ## Write tiles with their statistics
 
 `CoverageWriter::put_with_statistics` decodes a payload before it writes it,
-refuses one that contains NaN or an infinity
+rejects one that contains NaN or an infinity
 ([Requirement 21](../explanation/coverages.md#requirement-21)), and records
 the minimum, maximum, mean and standard deviation in the tile's ancillary row:
 
@@ -95,16 +94,13 @@ writer.commit()?;
 
 The statistics are of values, after the scale and offset, as the extension
 specifies. Samples equal to `data_null` are left out, and the standard
-deviation is that of the population. GDAL records its statistics in the same
-way.
+deviation is that of the population.
 
 ## Check a coverage's samples
 
 With the feature enabled, `GeoPackage::validate` decodes every coverage tile
-and reports tiles with a NaN or infinite sample as
-[Requirement 21](../explanation/coverages.md#requirement-21), and tiles
-whose data does not decode as the requirement of their encoding. To check one
-tile yourself, decode it and call `check_samples`:
+and reports NaN samples, infinite samples and failed decodes. To check one tile
+yourself, decode it and call `check_samples`:
 
 ```rust,no_run
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -122,10 +118,9 @@ if let Some(samples) = coverage.samples(TileCoord::new(0, 0, 0))? {
 
 A tile's header states its size, and a decoder allocates for that size before
 it reads the data. So a decode first compares the header with the tile's zoom
-level, as GDAL does, and refuses a tile of any other size. On top
-of that, it refuses a tile of more than 4096 by 4096 samples, which is the
-largest tile GDAL writes by default: these calls return `Error::Tile` with
-`TileError::PayloadTooLarge` for it, and `validate` skips its samples.
+level, and rejects a tile of any other size. It also rejects tiles of more than
+4096 by 4096 samples: these calls return `Error::Tile` with
+`TileError::PayloadTooLarge`, and `validate` skips the samples.
 
 If your coverages have larger tiles, raise the limit when you open the file.
 Each sample costs eight bytes decoded:

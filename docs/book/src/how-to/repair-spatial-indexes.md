@@ -1,18 +1,15 @@
 # How to repair a file's spatial indexes
 
 An index in a file you receive may be maintained by a pre-1.4 trigger set, or
-may have lost some or all of its triggers. This library does not trust an index
-that has lost triggers for queries, so bounding-box reads fall back to a full
-scan until the index is repaired. A complete pre-1.4 set is still used, but
-corrupts the index under `UPSERT`.
-This guide shows you how to repair it.
+may have lost some or all of its triggers. Bounding-box reads use a full scan
+when an index has lost triggers. A complete pre-1.4 set is still used, but
+corrupts the index under `UPSERT`. This guide shows you how to repair it.
 
-Repair is never automatic. The library rewrites an existing trigger set only
-when you ask it to.
+The library rewrites a trigger set only when you ask.
 
 ## From the shell
 
-To repair every layer in a file that needs it:
+To repair every affected layer in a file:
 
 ```console
 $ gpkg repair places.gpkg
@@ -32,15 +29,13 @@ $ gpkg repair places.gpkg
 nothing to repair
 ```
 
-`gpkg repair` leaves a layer with no index alone, because an unindexed layer
-reads correctly. If you want an index built, see
-[How to add a spatial index to an existing layer](add-spatial-index.md).
+`gpkg repair` leaves an unindexed layer unchanged. To build an index, see [How
+to add a spatial index to an existing layer](add-spatial-index.md).
 
 ## From Rust
 
-Open the file read-write, preferably with the lenient open. A file that needs
-repair already has something wrong with it, and a strict open can fail on a
-legacy `application_id` before you reach the index.
+Open the file read-write and leniently: a strict open can fail on a legacy
+`application_id`.
 
 ```rust,no_run
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -63,17 +58,15 @@ for layer in gpkg.layers()? {
 # Ok(()) }
 ```
 
-`repair_spatial_index` drops every RTree trigger on the table, installs the
-1.4 set, and rebuilds the index content, in one transaction. It returns
-without doing anything when the index is already current, and fails with
-`Error::NoSpatialIndex` when there is no index to repair.
+`repair_spatial_index` drops every RTree trigger on the table, installs the 1.4
+set, and rebuilds the index content, in one transaction. It leaves a current
+index unchanged, and fails with `Error::NoSpatialIndex` when there is no index
+to repair.
 
 ## If the structure is right but the contents are in doubt
 
-`spatial_index_status` checks only the structure. It cannot tell whether the
-entries agree with the geometries. An index can be `Current` and still be
-wrong if another tool wrote rows with the triggers disabled, or
-populated it incompletely. To check the contents, audit the index:
+`spatial_index_status` checks the structure. To check the contents, audit the
+index:
 
 ```rust,no_run
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -91,20 +84,17 @@ if !audit.is_consistent() {
 # Ok(()) }
 ```
 
-The audit reads every geometry in the layer, so run it as a deliberate check,
-not before each query. It writes nothing. To fix what it finds, call
-`rebuild_spatial_index`. It does unconditionally what the repair does only when
-the structure is wrong.
+The audit reads every geometry and leaves the file unchanged. To fix what it
+finds, call `rebuild_spatial_index`.
 
-`gpkg validate` runs the same audit across the whole file. This is the cheaper
-way to find out whether any layer needs rebuilding. See
+`gpkg validate` runs the same audit across the whole file. See
 [How to validate a GeoPackage and act on the findings](validate.md).
 
-## Then
+## See also
 
-- [The spatial index: structure, contents, and the bulk build](../explanation/spatial-index.md)
-  explains why repair is never automatic, and why a legacy trigger set is
-  worth replacing.
+- [The spatial index: structure, contents, and the bulk
+  build](../explanation/spatial-index.md) explains when repair runs, and how a
+  legacy trigger set corrupts an index.
 - API reference:
   [`Layer::spatial_index_status`](https://docs.rs/geopackage/latest/geopackage/struct.Layer.html#method.spatial_index_status),
   [`Layer::repair_spatial_index`](https://docs.rs/geopackage/latest/geopackage/struct.Layer.html#method.repair_spatial_index),

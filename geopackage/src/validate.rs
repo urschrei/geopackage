@@ -947,8 +947,7 @@ impl GeoPackage {
     /// Checks every tiled gridded coverage: its ancillary rows, and its
     /// payloads.
     ///
-    /// This is the only pass whose work scales with the size of the file. It
-    /// reads every coverage tile, because the encoding requirements apply to
+    /// It reads every coverage tile, because the encoding requirements apply to
     /// payloads, and the profile needs the header, not a prefix of the blob
     /// (the IFD of a TIFF can follow its image data). It does not sample the
     /// tiles, because the result would then report on tiles it did not check.
