@@ -908,10 +908,10 @@ fn feature_rows(features: geopackage::Features, schema: &arrow_schema::Schema) -
 }
 
 /// A threaded read of a file, projected or not, returns the rows a
-/// single-threaded read does, in key order. Where the key spans at least two batches, so that threads
-/// are used, each batch spans fewer than `batch_size` key values; otherwise
-/// each holds at most `batch_size` rows, as the threading documentation
-/// states.
+/// single-threaded read does, in key order. Where the key spans at least two
+/// batches, so that threads are used, each batch spans fewer than
+/// `batch_size` key values; otherwise each holds at most `batch_size` rows, as
+/// the threading documentation states.
 ///
 /// Each case creates a file and opens worker connections, which costs far
 /// more per case on Windows CI (issue #44), so this property runs 200 cases
