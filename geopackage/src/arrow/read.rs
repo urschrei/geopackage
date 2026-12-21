@@ -225,7 +225,8 @@ impl Layer<'_> {
     /// Two facts make it so. The RTree's root bounds, widened by one `f32`
     /// step, lie inside the box, and they contain every indexed envelope,
     /// since an entry is the envelope rounded to `f32`, outwards except in the
-    /// subnormal range, where it can be inward by less than a step; so every
+    /// subnormal range, where SQLite before 3.54.1 can store a bound that is
+    /// inward by less than a step; so every
     /// indexed row passes the exact re-test. And the index has an entry for
     /// every row, so no row is left out because it has no geometry or an
     /// empty one.
@@ -259,7 +260,7 @@ impl Layer<'_> {
             return Ok(false);
         };
         // A stored bound can be inward of the true one by less than one `f32`
-        // step: the RTree module stores a subnormal value as the nearest
+        // step: SQLite before 3.54.1 can store a subnormal value as the nearest
         // `f32`. So the box must hold the bounds widened by one step.
         // NaN anywhere (a NaN box, or a corrupt node) fails every comparison,
         // so it falls back to the ordinary read rather than selecting all.
@@ -670,8 +671,8 @@ mod tests {
 
     #[test]
     fn a_subnormal_coordinate_stored_inward_is_not_selected_by_a_tight_box() {
-        // The RTree module stores 3.5e-46 as 0.0, the nearest `f32`, so the
-        // root bounds are the zero box; a zero box must still filter the row
+        // SQLite before 3.54.1 can store 3.5e-46 as 0.0, the nearest `f32`, so
+        // the root bounds can be the zero box; a zero box must still filter the row
         // out, because the point lies outside it.
         let (_dir, gpkg) = layer(0);
         let mut writer = gpkg.layer("pts").unwrap().writer().unwrap();
