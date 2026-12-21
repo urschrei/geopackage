@@ -236,9 +236,7 @@ impl DateTime {
         // Civil arithmetic rather than a jiff `Timestamp`, whose range ends at
         // 9999-12-30T22:00Z so that any time zone offset stays within year
         // 9999, which would put the last hours of the year out of reach.
-        if self.hour > 23 || self.minute > 59 || self.second > 59 || self.nanosecond > 999_999_999 {
-            return Err(DateTimeError::OutOfRange("time of day"));
-        }
+        self.check_time_of_day()?;
         let seconds = i64::from(self.date.days_since_epoch()) * 86_400
             + i64::from(self.hour) * 3_600
             + i64::from(self.minute) * 60
@@ -307,8 +305,29 @@ impl DateTime {
     /// # Ok::<(), geopackage_core::datetime::DateTimeError>(())
     /// ```
     pub fn format_strict(self) -> Result<String, DateTimeError> {
-        let millis = self.micros_since_epoch()?.div_euclid(1_000);
-        Ok(Self::from_micros_since_epoch(millis * 1_000)?.to_string())
+        const NANOS_PER_MILLI: u32 = 1_000_000;
+        let utc = match self.offset_minutes {
+            // Already UTC, so the calendar fields stand as they are.
+            None | Some(0) => {
+                self.check_time_of_day()?;
+                self
+            }
+            Some(_) => Self::from_micros_since_epoch(self.micros_since_epoch()?)?,
+        };
+        Ok(Self {
+            nanosecond: utc.nanosecond / NANOS_PER_MILLI * NANOS_PER_MILLI,
+            offset_minutes: Some(0),
+            ..utc
+        }
+        .to_string())
+    }
+
+    /// Checks the time of day, whose public fields can hold any number.
+    fn check_time_of_day(&self) -> Result<(), DateTimeError> {
+        if self.hour > 23 || self.minute > 59 || self.second > 59 || self.nanosecond > 999_999_999 {
+            return Err(DateTimeError::OutOfRange("time of day"));
+        }
+        Ok(())
     }
 
     /// Parses the strict 1.4 form `YYYY-MM-DDTHH:MM:SS.SSSZ` and nothing else.
