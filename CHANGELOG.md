@@ -8,6 +8,8 @@ While the version is below 1.0 the API may change in any release.
 
 ## [Unreleased]
 
+## [0.14.5] - 2026-12-21
+
 ### Changed
 
 - The QGIS plugin has its own releases, tagged `qgis-plugin-vX.Y.Z`, and its
@@ -1873,7 +1875,8 @@ spec-correct spatial indexing (M2), across the `geopackage-core` and
   inserted into an indexed table ([#5]).
 - Feature iteration materialises the result set rather than streaming ([#4]).
 
-[Unreleased]: https://github.com/urschrei/geopackage/compare/v0.14.4...HEAD
+[Unreleased]: https://github.com/urschrei/geopackage/compare/v0.14.5...HEAD
+[0.14.5]: https://github.com/urschrei/geopackage/compare/v0.14.4...v0.14.5
 [0.14.4]: https://github.com/urschrei/geopackage/compare/v0.14.3...v0.14.4
 [0.14.3]: https://github.com/urschrei/geopackage/compare/v0.14.2...v0.14.3
 [0.14.2]: https://github.com/urschrei/geopackage/compare/v0.14.1...v0.14.2
