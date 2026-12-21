@@ -13,6 +13,9 @@
  *   arrow <file> <layer>
  *       Consume every batch of OGR_L_GetArrowStream. OGR_GPKG_NUM_THREADS in
  *       the environment sets the thread count.
+ *   arrow_projected <file> <layer> <values>
+ *       As arrow, but ignore every column except the geometry and the first
+ *       <values> other columns.
  *   index <file> <layer>
  *       Build the spatial index with SELECT CreateSpatialIndex(...).
  *   bbox <file> <layer> <minx> <miny> <maxx> <maxy>
@@ -100,10 +103,25 @@ static int cmd_scan(const char *path, const char *name)
     return 0;
 }
 
-static int cmd_arrow(const char *path, const char *name)
+/* Reads every column when `values` is negative. */
+static int cmd_arrow(const char *path, const char *name, int values)
 {
     GDALDatasetH ds = open_ds(path, 0);
     OGRLayerH layer = layer_by_name(ds, name);
+    if (values >= 0)
+    {
+        OGRFeatureDefnH defn = OGR_L_GetLayerDefn(layer);
+        char **ignored = NULL;
+        for (int i = values; i < OGR_FD_GetFieldCount(defn); i++)
+        {
+            ignored = CSLAddString(ignored, OGR_Fld_GetNameRef(OGR_FD_GetFieldDefn(defn, i)));
+        }
+        if (OGR_L_SetIgnoredFields(layer, (const char **)ignored) != OGRERR_NONE)
+        {
+            fail("OGR_L_SetIgnoredFields");
+        }
+        CSLDestroy(ignored);
+    }
 
     const double start = now_ms();
     struct ArrowArrayStream stream;
@@ -306,7 +324,8 @@ static int cmd_write(const char *source, const char *name, const char *target,
 
 int main(int argc, char **argv)
 {
-    const char *usage = "usage: gdal_dataset_bench <scan|arrow|index|bbox|write> <file> <layer> [...]";
+    const char *usage = "usage: gdal_dataset_bench <scan|arrow|arrow_projected|index|bbox|write> "
+                        "<file> <layer> [...]";
     if (argc < 4)
     {
         fprintf(stderr, "%s\n", usage);
@@ -322,7 +341,11 @@ int main(int argc, char **argv)
     }
     if (strcmp(command, "arrow") == 0)
     {
-        return cmd_arrow(argv[2], argv[3]);
+        return cmd_arrow(argv[2], argv[3], -1);
+    }
+    if (strcmp(command, "arrow_projected") == 0 && argc >= 5)
+    {
+        return cmd_arrow(argv[2], argv[3], atoi(argv[4]));
     }
     if (strcmp(command, "index") == 0)
     {

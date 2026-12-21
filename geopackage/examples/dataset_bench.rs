@@ -19,6 +19,8 @@
 //! - `arrow <file> <layer> [reps] [threads]`: consume every Arrow batch.
 //!   `threads` is passed to the reader as given, so `0` is its automatic choice
 //!   and `1` pins it to this thread; default `0`.
+//! - `arrow_projected <file> <layer> <values> [reps] [threads]`: as `arrow`,
+//!   but read only the geometry and the first `values` other columns.
 //! - `index <file> <layer>`: build the spatial index, the timed operation. The
 //!   layer must not already have one, so the script hands this a fresh copy.
 //! - `bbox <file> <layer> <minx> <miny> <maxx> <maxy> [reps]`: a bounding-box
@@ -154,11 +156,15 @@ fn scan(
 fn arrow(
     path: &str,
     layer_name: &str,
+    projected_values: Option<usize>,
     reps: usize,
     threads: usize,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let gpkg = read_options()?.open(path)?;
-    let layer = gpkg.layer(layer_name)?;
+    let mut layer = gpkg.layer(layer_name)?;
+    if let Some(values) = projected_values {
+        layer = project(layer, values)?;
+    }
     let options = ArrowReadOptions::default().with_threads(threads);
 
     let mut rows = 0usize;
@@ -183,6 +189,29 @@ fn arrow(
     println!("columns={columns}");
     println!("threads={threads}");
     Ok(())
+}
+
+/// Limits a layer to its geometry and the first `values` other columns.
+fn project(
+    layer: geopackage::Layer<'_>,
+    values: usize,
+) -> Result<geopackage::Layer<'_>, Box<dyn std::error::Error>> {
+    let geometry = layer
+        .geometry_column()
+        .ok_or("arrow_projected needs a layer with a geometry column")?
+        .column_name
+        .clone();
+    let attributes: Vec<String> = layer
+        .schema()
+        .columns
+        .iter()
+        .filter(|column| !column.is_primary_key() && column.name != geometry)
+        .take(values)
+        .map(|column| column.name.clone())
+        .collect();
+    let mut names = vec![geometry.as_str()];
+    names.extend(attributes.iter().map(String::as_str));
+    Ok(layer.with_columns(&names)?)
 }
 
 fn index(path: &str, layer_name: &str) -> Result<(), Box<dyn std::error::Error>> {
@@ -289,7 +318,7 @@ fn noop(path: &str) -> Result<(), Box<dyn std::error::Error>> {
 #[hotpath::main]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().collect();
-    let usage = "usage: dataset_bench <info|scan|arrow|index|bbox|write|noop> <file> <layer> [...]";
+    let usage = "usage: dataset_bench <info|scan|arrow|arrow_projected|index|bbox|write|noop> <file> <layer> [...]";
     let command = args.get(1).map(String::as_str).unwrap_or("");
     let path = args.get(2).map(String::as_str).unwrap_or("");
     let layer = args.get(3).map(String::as_str).unwrap_or("");
@@ -305,7 +334,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let reps: usize = args.get(4).map_or(Ok(1), |r| r.parse())?;
             // Passed through unclamped: 0 is the reader's automatic choice.
             let threads: usize = args.get(5).map_or(Ok(0), |t| t.parse())?;
-            arrow(path, layer, reps.max(1), threads)
+            arrow(path, layer, None, reps.max(1), threads)
+        }
+        "arrow_projected" => {
+            let values: usize = args.get(4).ok_or(usage)?.parse()?;
+            let reps: usize = args.get(5).map_or(Ok(1), |r| r.parse())?;
+            let threads: usize = args.get(6).map_or(Ok(0), |t| t.parse())?;
+            arrow(path, layer, Some(values), reps.max(1), threads)
         }
         "index" => index(path, layer),
         "bbox" => {
