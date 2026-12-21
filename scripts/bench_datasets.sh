@@ -67,8 +67,8 @@ DATASETS=(
     "rivers|rivers|hydrorivers.gpkg|847788|30 0 40 10"
     "admin|gadm|gadm_noidx.gpkg|15000|0 45 10 55"
 )
-OPS=(scan arrow arrow_1_thread bbox_unindexed index_build bbox_indexed write
-    write_with_index copy)
+OPS=(scan arrow arrow_1_thread arrow_projected bbox_unindexed index_build
+    bbox_indexed write write_with_index copy)
 
 fetch() {
     mkdir -p "$DIR"
@@ -195,6 +195,12 @@ op_arrow() {
 op_arrow_1_thread() {
     if [[ $1 == ours ]]; then tool ours arrow "$src" "$layer" 1 1
     else OGR_GPKG_NUM_THREADS=1 tool gdal arrow "$src" "$layer"; fi
+}
+
+# The geometry and one other column.
+op_arrow_projected() {
+    if [[ $1 == ours ]]; then tool ours arrow_projected "$src" "$layer" 1 1 0
+    else tool gdal arrow_projected "$src" "$layer" 1; fi
 }
 
 op_index_build() {
