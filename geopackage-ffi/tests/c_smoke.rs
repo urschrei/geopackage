@@ -62,11 +62,17 @@ fn native_libs() -> Vec<&'static str> {
     libs
 }
 
-/// Where cargo put the build artefacts, walking up from the test binary.
-fn target_dir() -> Option<PathBuf> {
+/// The static library that `cargo build` made, from the nearest directory
+/// above the test binary that has one.
+///
+/// How far above depends on cargo's version: the test binary is in
+/// `<profile>/deps` or in `<profile>/build/<package>/<hash>/out`.
+fn static_library() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
-    // .../target/<profile>/deps/<test binary>
-    Some(exe.parent()?.parent()?.to_path_buf())
+    exe.ancestors()
+        .skip(1)
+        .map(|directory| directory.join("libgeopackage_ffi.a"))
+        .find(|library| library.exists())
 }
 
 fn manifest_dir() -> PathBuf {
@@ -82,15 +88,10 @@ fn build_c_example(dir: &Path, name: &str) -> Option<PathBuf> {
         eprintln!("skipped: the Windows link line wants its own handling");
         return None;
     }
-    let target = target_dir()?;
-    let static_lib = target.join("libgeopackage_ffi.a");
-    if !static_lib.exists() {
-        skip(&format!(
-            "{} has not been built; run `cargo build -p geopackage-ffi` first",
-            static_lib.display()
-        ));
+    let Some(static_lib) = static_library() else {
+        skip("libgeopackage_ffi.a has not been built; run `cargo build -p geopackage-ffi` first");
         return None;
-    }
+    };
 
     let binary = dir.join(name);
     let source = manifest_dir().join(format!("examples/{name}.c"));
