@@ -1,12 +1,10 @@
 # How to validate a GeoPackage and act on the findings
 
-`GeoPackage::validate` checks a file in one pass and returns what is wrong
-with it. It modifies nothing. This guide shows you how to run the check, read
-the result, and apply the repairs it names.
+`GeoPackage::validate` checks a file in one pass and returns what is wrong with
+it. It leaves the file unchanged. This guide shows you how to run the check,
+read the result, and apply the repairs it names.
 
-The report covers only what these checks can see. It does not establish
-conformance in every respect the spec defines. For that, the OGC executable
-test suite remains the authority.
+The OGC test suite is the authority on conformance.
 
 ## In a script or a CI job
 
@@ -33,8 +31,8 @@ $ echo $?
 1
 ```
 
-The command opens the file read-only and leniently, so a file with problems
-is reported on rather than rejected.
+The command opens the file read-only and leniently, so it also reports on
+damaged files.
 
 ## In Rust
 
@@ -56,13 +54,12 @@ let failed = findings.iter().any(|f| f.severity() == Severity::Error);
 # Ok(()) }
 ```
 
-Findings are sorted most severe first, in a stable order within each
-severity. If you diff the output of two runs, any differences are in the
-findings, not in their order.
+Findings are sorted most severe first, in a stable order, so you can diff two
+runs.
 
 ## Read the severities
 
-Severity reflects the consequence of a problem, not how hard it is to fix:
+Severity reflects the consequence of a problem:
 
 - **`Severity::Error`**: a reader can get a wrong answer. For example, a
   `gpkg_contents` row naming a missing table, a spatial index that no longer
@@ -72,16 +69,14 @@ Severity reflects the consequence of a problem, not how hard it is to fix:
   current spec. For example, a pre-1.2 `application_id`, a pre-1.4 index
   trigger set, an extension these checks cannot identify, or a tile pyramid
   that breaks the matrix rules.
-- **`Severity::Advisory`**: a remark, not a defect. The advisory case is a
-  feature table with no spatial index. It reads correctly, and someone may have chosen not to
-  index the layer.
+- **`Severity::Advisory`**: a remark, such as a feature table with no spatial
+  index.
 
 ## Apply the repairs
 
 `Finding::repair` returns the advice as text, naming the method that performs
-it. `None` means this library cannot make the fix. It needs the writer that
-produced the file, or a decision about the data that the library should not
-make for you. To act on the findings instead of printing them, match on the
+it. `None` means that the fix requires the original writer, or a decision about
+the data. To act on the findings instead of printing them, match on the
 variant:
 
 ```rust,no_run
@@ -118,7 +113,7 @@ catch-all arm instead of breaking the build.
 To repair indexes without validating the whole file first, see
 [How to repair a file's spatial indexes](repair-spatial-indexes.md).
 
-## Then
+## See also
 
 - [The spatial index: structure, contents, and the bulk build](../explanation/spatial-index.md)
   explains what an audit checks that a status cannot.

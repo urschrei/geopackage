@@ -1,11 +1,10 @@
 # Introduction
 
 GeoPackage is an [OGC standard](https://www.geopackage.org/spec140/) for
-storing geospatial data in a single SQLite database file. A GeoPackage can hold
+storing geospatial data in a single SQLite database file. A GeoPackage may contain
 vector features, attribute tables and raster tiles, together with the spatial
 reference systems and spatial indexes that go with them. QGIS, GDAL and most
-other desktop GIS software can read it, and because it is just a file, there is
-no server to run.
+other desktop GIS software can read it.
 
 This book shows you how to read and write GeoPackage files from Rust with the
 `geopackage` crate, and how to use the `gpkg` command-line tool built on it.
@@ -18,14 +17,13 @@ The project is split into four crates:
   reads and writes feature and attribute layers, manages spatial indexes,
   handles tile pyramids and tiled gridded coverages, and can move data in and
   out as Apache Arrow record batches.
-- `geopackage-core` contains the parts of the format that don't need a
-  database, such as the geometry encoding and the table definitions. You only
-  need it directly if you're working with the format without SQLite.
+- `geopackage-core` contains the format code that works independently of
+  SQLite, such as the geometry encoding and table definitions.
 - `geopackage-cli` provides `gpkg`, a command-line tool for inspecting,
   validating, indexing, repairing and copying files, and for reading tiles and
   coverages.
-- `geopackage-ffi` is a C library over the same code, which passes data
-  through the Arrow C Data Interface.
+- `geopackage-ffi` is a C library over the same code, which passes data through
+  the Arrow C Data Interface.
 
 ## Installation
 
@@ -37,12 +35,11 @@ $ cargo add geopackage
 
 By default, the library links against your system's SQLite, which must include
 the RTree module (`SQLITE_ENABLE_RTREE`). The SQLite that ships with macOS and
-with Linux distributions has it. On Linux you also need the development
+with Linux distributions has it. On Linux this also requires the development
 package, such as `libsqlite3-dev` on Debian and Ubuntu.
 
-If you'd rather not depend on the system SQLite, or you're on Windows, which
-doesn't have one, enable the `bundled` feature. It compiles its own copy of
-SQLite, so you'll need a C compiler:
+On Windows, or to use a bundled SQLite, enable the `bundled` feature. This
+requires a C compiler:
 
 ```console
 $ cargo add geopackage --features bundled
@@ -76,7 +73,7 @@ $ LIBSQLITE3_FLAGS="-USQLITE_ENABLE_MEMORY_MANAGEMENT -DSQLITE_DEFAULT_MEMSTATUS
 The tool uses the bundled SQLite by default. To link the system library
 instead, pass `--no-default-features`.
 
-All the crates need Rust 1.95 or newer.
+All the crates require Rust 1.95 or newer.
 
 ## How this book is organised
 
@@ -94,7 +91,7 @@ The book has four parts:
 
 ## Still to come
 
-These chapters haven't been written yet:
+Planned chapters:
 
 - Migration notes for people coming from `gdal`, `gpkg-rs` or `rusqlite-gpkg`,
   showing the equivalent calls and where the models differ.

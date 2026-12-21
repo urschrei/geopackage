@@ -1,10 +1,7 @@
 # How to copy features between files without decoding geometry
 
-If you read a geometry into a `geo-types` value and write it back, every
-coordinate is parsed for nothing, and the non-linear curve types are lost
-entirely, because `geo-traits` has no representation for an arc. This guide
-copies rows between files as WKB bytes instead. Nothing is re-encoded, and a
-`CIRCULARSTRING` arrives unchanged.
+This guide copies rows between files as WKB bytes, so curve types such as
+`CIRCULARSTRING` arrive unchanged.
 
 ## From the shell
 
@@ -15,9 +12,8 @@ $ gpkg copy places.gpkg places-copy.gpkg
 ```
 
 It copies feature and attribute layers, with their schemas, spatial reference
-systems and rows, and a spatial index wherever the source had one. It does not
-copy tile pyramids, tiled gridded coverages or the extension tables, and it
-names whatever it left behind at the end.
+systems and rows, and a spatial index wherever the source had one. It skips
+tile pyramids, coverages and extension tables, and lists what it skipped.
 
 ## Mirror the source layer
 
@@ -75,8 +71,7 @@ is not named `fid`, also pass its name to `TableSchemaBuilder::primary_key`.
 
 `Feature::geometry_bytes` returns the stored GPB blob, including its header.
 `gpb::body_offset` reads the header to find where the ISO WKB body starts.
-`FeatureWriter::insert_wkb` copies the body into the new blob without
-re-serialising it. The geometry is never parsed.
+`FeatureWriter::insert_wkb` copies the body into the new blob unchanged.
 
 ```rust,no_run
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -139,14 +134,13 @@ if in_batch >= BATCH {
 # Ok(()) }
 ```
 
-If the copy then fails part-way, only the current batch is rolled back, not
-the whole layer.
+If the copy fails part-way, only the current batch rolls back.
 
 If you have opened your own transaction on `GeoPackage::connection`, these
 commits only stage the rows, and you must issue the durable commit yourself. See
 [Transactions](../explanation/transactions.md).
 
-## Then
+## See also
 
 - [Geometry storage: GPB, WKB, and curve types](../explanation/geometry.md)
   explains what the GPB header contains, why the WKB body passes through

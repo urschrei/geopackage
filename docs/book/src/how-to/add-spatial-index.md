@@ -5,15 +5,15 @@ scan. This guide shows you how to build the index so those queries can use it.
 
 ## From the shell
 
-If the file is on disk and you don't need to do anything else to it:
+To index a file on disk:
 
 ```console
 $ gpkg index roads.gpkg roads
 roads: index built over 1204553 rows
 ```
 
-`gpkg index` only builds an index where none exists. If the layer already has
-one, the command reports what it found and exits non-zero:
+`gpkg index` builds a missing index. If the layer already has one, the command
+reports what it found and exits non-zero:
 
 ```console
 $ gpkg index roads.gpkg roads
@@ -48,7 +48,7 @@ already exists, whatever state it is in:
 match layer.spatial_index_status()? {
     SpatialIndexStatus::Absent => layer.create_spatial_index()?,
     SpatialIndexStatus::Current => {}
-    // Present but not usable: repair it instead of building over it.
+    // Repair the existing index.
     SpatialIndexStatus::Legacy | SpatialIndexStatus::Stale => {
         layer.repair_spatial_index()?
     }
@@ -62,8 +62,8 @@ trigger set, populates the index from the existing rows, and registers
 `gpkg_rtree_index` in `gpkg_extensions`, all in one transaction. Like the
 triggers, it skips NULL and empty geometries.
 
-The build does not check every geometry in full, so it can index one whose
-body is damaged. To find those, see [How to validate a GeoPackage](validate.md).
+A geometry with a damaged body can still be indexed. To find those, see [How to
+validate a GeoPackage](validate.md).
 
 ## Choose the build path explicitly
 
@@ -89,17 +89,15 @@ Set a verification level if a bad build must be caught at build time rather
 than found later:
 
 - `BulkVerification::None` is the default and checks nothing.
-- `BulkVerification::Contents` reads every entry back and checks it against
-  the envelopes accumulated while writing.
+- `BulkVerification::Contents` reads every entry back and checks it against the
+  envelopes accumulated while writing.
 - `BulkVerification::Structure` adds `rtreecheck` over the tree.
 - `BulkVerification::Database` adds a whole-database `PRAGMA integrity_check`,
-  which is O(database) rather than O(index).
+  which reads the whole file.
 
-Every level above `None` enables an automatic fallback to the per-row
-triggered build. A failed check makes the build slower, not wrong.
+If a check fails, the library falls back to the per-row triggered build.
 
-If you will append many rows to the layer after the build, lower the node fill
-so that the first append into a node doesn't split it immediately:
+To append many rows after the build, lower the node fill:
 
 ```rust,no_run
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -112,19 +110,17 @@ layer.create_spatial_index_with(BulkIndexOptions::default().with_fill_factor(0.7
 
 ## Index a layer as it is written
 
-If the rows are not in the file yet, don't build the index afterwards. Leave
-`TableSchemaBuilder::spatial_index` at its default of `true`, which creates an
-empty index, and let `write_all` fill it. The bulk path reuses the envelopes
-computed while encoding the geometries, which is between 20% and 47% cheaper
-than a separate build.
+For a new layer, leave `TableSchemaBuilder::spatial_index` at `true` and let
+`write_all` fill the index. This costs between 20% and 47% less than a separate
+build.
 
-## Then
+## See also
 
 - Confirm the result with `gpkg info <file>`, whose `index:` line reports the
   status, or with `Layer::spatial_index_status`.
-- [The spatial index: structure, contents, and the bulk build](../explanation/spatial-index.md)
-  explains why checking an index's structure and checking its contents differ
-  in cost, and what the bulk build does.
+- [The spatial index: structure, contents, and the bulk
+  build](../explanation/spatial-index.md) describes the two index checks and
+  the bulk build.
 - API reference:
   [`Layer::create_spatial_index`](https://docs.rs/geopackage/latest/geopackage/struct.Layer.html#method.create_spatial_index),
   [`Layer::create_spatial_index_with`](https://docs.rs/geopackage/latest/geopackage/struct.Layer.html#method.create_spatial_index_with),

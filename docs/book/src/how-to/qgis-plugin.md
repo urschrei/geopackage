@@ -7,9 +7,9 @@ validate and repair files, and that read coverages. This guide shows you
 how to install it from the project's plugin repository, and how to add a
 layer through its provider.
 
-The plugin works in QGIS 3.28 and later, on Linux (x86_64 and aarch64,
-glibc 2.28 or later), macOS and Windows (x86_64). It needs nothing else
-installed. It is experimental: work on copies of files you can't lose.
+The plugin works in QGIS 3.28 and later, on Linux (x86_64 and aarch64, glibc
+2.28 or later), macOS and Windows (x86_64). It is experimental: work on copies
+of files you can't lose.
 
 ## Install the plugin
 
@@ -26,10 +26,9 @@ installed. It is experimental: work on copies of files you can't lose.
 QGIS then offers each new release under *Upgradeable*.
 
 If you can't reach the repository from QGIS, download
-`gpkg_toolkit-<version>.zip` from the newest `qgis-plugin-v<version>`
-release on [GitHub](https://github.com/urschrei/geopackage/releases), and
-install it with *Install from ZIP*. Install the zip as it is: don't
-unpack it.
+`gpkg_toolkit-<version>.zip` from the newest `qgis-plugin-v<version>` release
+on [GitHub](https://github.com/urschrei/geopackage/releases), and install it
+with *Install from ZIP*. Install the zip as it is.
 
 ## Check which provider serves the layers
 
@@ -39,8 +38,8 @@ tab. At startup the plugin writes one of these:
 - `Using the native data provider: <path>`: the compiled provider, built for
   your QGIS minor version, serves the layers.
 - `Using the Python data provider: <reason>`: the plugin has no native build
-  for your QGIS, and its Python provider serves the layers instead, more
-  slowly. On QGIS 3 this is always the case.
+  for your QGIS, and the slower Python provider serves the layers. QGIS 3
+  always uses it.
 
 Both serve the same layers, so a project opens with either.
 
@@ -60,9 +59,9 @@ layer = QgsVectorLayer("/data/roads.gpkg|layername=roads", "roads", "geopackage_
 QgsProject.instance().addMapLayer(layer)
 ```
 
-You can edit the layer as you would any other. Each commit writes through
-the library, so the layer's spatial index and extent stay up to date.
-Adding, deleting and renaming fields isn't possible through this provider.
+You can edit the layer as you would any other. Each commit writes through the
+library, so the layer's spatial index and extent stay up to date. To add,
+delete or rename fields, use QGIS's own provider.
 
 ## Run the algorithms
 
@@ -74,7 +73,7 @@ Start with *Validate GeoPackage*. Its `plugin_algorithm` column names the
 algorithm that repairs each finding. The repair algorithms change the file
 in place, so run them on a copy if you need to keep the original.
 
-## Then
+## See also
 
 - [QGIS plugin reference](../qgis-plugin-reference.md): every algorithm's
   parameters and outputs, and how the provider serves QGIS's requests.

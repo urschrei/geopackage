@@ -1,7 +1,6 @@
 # How to repair geometry and datetime encodings
 
-Some writers store values in forms that GDAL reads but that the GeoPackage
-standard does not give them:
+Some writers store values in forms outside the GeoPackage standard:
 
 - a geometry whose WKB gives Z or M by a high-bit flag in a type code
   (`0x80000003` for a polygon with Z), where a GeoPackage body uses the ISO
@@ -9,18 +8,18 @@ standard does not give them:
 - `DATETIME` text in another ISO 8601 form, such as `2017-08-01T00:00:00.0Z`,
   where the standard gives `2017-08-01T00:00:00.000Z`.
 
-This library reads both, but by default it rejects the second, and a reader
-that follows the standard can reject either. `gpkg validate` reports them as
-`NonIsoWkbTypeCode` and `NonStandardDateTime`. This guide shows you how to
-rewrite them in the standard form.
+This library always reads the first. Reading the second requires a lenient
+open. `gpkg validate` reports them as `NonIsoWkbTypeCode` and
+`NonStandardDateTime`. This guide shows you how to rewrite them in the standard
+form.
 
 Repair is never automatic, and it changes the file in place. Work on a copy if
 you need to keep the original.
 
 ## From the shell
 
-`gpkg repair` makes both repairs, as well as the spatial index repair, on
-every feature layer and attribute table that needs them:
+`gpkg repair` makes both repairs, as well as the spatial index repair, on every
+affected layer and table:
 
 ```console
 $ gpkg repair boundaries.gpkg
@@ -66,9 +65,9 @@ for layer in gpkg.layers()? {
 An attribute table can have `DATETIME` columns too. Open it with
 `GeoPackage::attributes` and call `repair_datetimes` on it.
 
-Each repair runs in one transaction, and writes only the rows that need it.
-The rewritten geometries keep their coordinates and SRS id, and get an
-envelope in their header. The RTree triggers keep the spatial index in step.
+Each repair runs in one transaction, and writes only the affected rows. The
+rewritten geometries keep their coordinates and SRS id, and get an envelope in
+their header. The RTree triggers keep the spatial index in step.
 
 ## What the repairs leave alone
 
@@ -81,7 +80,7 @@ envelope in their header. The RTree triggers keep the spatial index in step.
 
 Run `gpkg validate` afterwards to see anything that is left.
 
-## Then
+## See also
 
 - [How to validate a GeoPackage and act on the findings](validate.md)
 - [How to repair a file's spatial indexes](repair-spatial-indexes.md)
