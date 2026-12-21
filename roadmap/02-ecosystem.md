@@ -9,7 +9,7 @@
 | [`geo-traits`](https://crates.io/crates/geo-traits) | Public geometry API bound | M1 | The API is generic over it; no concrete type forced |
 | [`wkb`](https://github.com/georust/wkb) (georust) | WKB body encode/decode + envelope traversal | M1 | **Depend, don't copy.** Its no-alloc reader is exactly what the `ST_*` fallback needs |
 | [`geo-types`](https://crates.io/crates/geo-types) | Convenience conversions | M1 | Default-on feature, not a hard dep |
-| `rusqlite` | SQLite | now | `functions` + `limits`, system-linked by default with a `bundled` opt-in feature (D1, revisited 2026-08-06); `serialize` later for from/to-bytes (D5). Drives the workspace MSRV: libsqlite3-sys 0.38's build script uses `cfg_select!` (stable 1.95) without declaring a `rust-version`, so MSRV is 1.95 until upstream gates it; first CI run caught this |
+| `rusqlite` | SQLite | now | `functions` + `limits`, system-linked by default with a `bundled` opt-in feature (D1, revisited 2026-08-06); `serialize` later for from/to-bytes (D5). 0.43 declares a `rust-version` of 1.89 |
 | `thiserror` | errors | now | |
 | [`jiff`](https://crates.io/crates/jiff) | calendar validation and epoch conversion for `DATE`/`DATETIME` | M3 (issue #24) | `default-features = false, features = ["std"]`: no `tz-system`, no `tzdb-*`. A GeoPackage `DATETIME` is UTC by definition and D3 keeps us out of transformation, so none of the timezone machinery is wanted. Measured at **+1.2 KB** on a release binary, because only the handful of entry points used survives dead-code elimination. No jiff type appears in this crate's API, so a jiff major version is not a breaking change here |
 | [`serde_json`](https://crates.io/crates/serde_json) | corpus snapshot parsing | M1 | **dev-dependency of `geopackage` only.** Parses the committed `ogrinfo -json` expected-output snapshots in `geopackage/tests/corpus.rs`; not a runtime dependency |
@@ -55,7 +55,7 @@ cross D3's "transform never" line without supplying what we needed.
 | `arrow-array`/`arrow-schema` + [`geoarrow-array`](https://github.com/geoarrow/geoarrow-rs) | RecordBatch I/O, GeoArrow(WKB) columns | M3 |
 | `cargo-c`/`cbindgen` | C ABI packaging | M3 |
 | `clap` | CLI | M3 |
-| [`hegeltest`](https://hegel.dev) (Hegel) | property tests | **landed M2** (dev-dep of `geopackage` and `geopackage-core`, `0.49`) |
+| [`hegeltest`](https://hegel.dev) (Hegel) | property tests | **landed M2** (dev-dep of `geopackage` and `geopackage-core`, `0.52`) |
 | `criterion` | benches | M2 (dev-dep) |
 | `pyo3`+`maturin`, `napi-rs`, `uniffi` | bindings | post-v0.2, demand-driven |
 | `sqlite-wasm-rs` | browser | parked (D5) |

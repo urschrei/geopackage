@@ -39,13 +39,15 @@ pub const DEFAULT_MAX_BATCH_BYTES: usize = i32::MAX as usize;
 /// default, not to track memory that changes while the program runs.
 #[must_use]
 pub fn default_max_batch_bytes() -> usize {
+    use sysinfo::{MemoryRefreshKind, RefreshKind, System};
+
     static RESOLVED: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *RESOLVED.get_or_init(|| {
-        let mut system = sysinfo::System::new();
-        system.refresh_memory();
-        let quarter = usize::try_from(system.total_memory() / 4).unwrap_or(usize::MAX);
-        // An unavailable reading comes back as 0, which would put one row in
-        // every batch. Treat it as no information and keep the fixed ceiling.
+        let memory = RefreshKind::nothing().with_memory(MemoryRefreshKind::nothing().with_ram());
+        let total = System::new_with_specifics(memory).map_or(0, |system| system.total_memory());
+        let quarter = usize::try_from(total / 4).unwrap_or(usize::MAX);
+        // An unavailable reading is 0, which would put one row in every batch.
+        // Treat it as no information and keep the fixed ceiling.
         if quarter == 0 {
             DEFAULT_MAX_BATCH_BYTES
         } else {

@@ -8,6 +8,19 @@ While the version is below 1.0 the API may change in any release.
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** `rusqlite` is updated from 0.40 to 0.43. Its types are in the
+  public API, in `GeoPackage::connection`, `GeoPackage::from_connection` and
+  `Error::Sqlite` among others, so code that uses them requires `rusqlite`
+  0.43 too.
+- The `bundled` feature compiles SQLite 3.54.1. It compiled 3.53.2.
+- `jiff` is updated to 1.0 and `sysinfo` to 0.40.
+- The bulk index build stores the nearest 32-bit float on the outer side of
+  each bound, as SQLite's RTree module does from 3.54.1. It used the rounding
+  of earlier versions, which can be one step further out. Queries return the
+  same rows, and `Layer::audit_spatial_index` accepts both.
+
 ## [0.14.5] - 2026-12-21
 
 ### Changed
