@@ -16,8 +16,8 @@ use geopackage::core::gpb::{Envelope, encode_header};
 use geopackage::core::triggers::{self, TriggerGeneration};
 use geopackage::core::types::{ColumnType, GeometryType};
 use geopackage::{
-    BoundingBox, BulkIndexOptions, BulkVerification, ColumnSpec, Error, GeoPackage, GeometrySpec,
-    NewFeature, SpatialIndexStatus, TableSchemaBuilder, Value, ValueRef,
+    BoundingBox, BulkIndexOptions, BulkVerification, ColumnSpec, Error, Finding, GeoPackage,
+    GeometrySpec, NewFeature, SpatialIndexStatus, TableSchemaBuilder, Value, ValueRef,
 };
 use hegel::generators;
 use rusqlite::{Connection, OptionalExtension};
@@ -1523,6 +1523,66 @@ fn bulk_build_skips_null_and_empty_geometries() {
         "NULL and empty geometries must not be indexed"
     );
     assert_eq!(rtree_rows(conn), envelope_scan(conn));
+}
+
+/// A multi-point of (1, 2) and (3, 4) whose second point is cut short.
+fn gpb_cut_multi_point(envelope: &Envelope) -> Vec<u8> {
+    let mut blob = encode_header(4326, envelope, false, false);
+    blob.push(1);
+    blob.extend_from_slice(&4u32.to_le_bytes());
+    blob.extend_from_slice(&2u32.to_le_bytes());
+    for (x, y) in [(1.0f64, 2.0f64), (3.0, 4.0)] {
+        blob.push(1);
+        blob.extend_from_slice(&1u32.to_le_bytes());
+        blob.extend_from_slice(&x.to_le_bytes());
+        blob.extend_from_slice(&y.to_le_bytes());
+    }
+    blob.truncate(blob.len() - 4);
+    blob
+}
+
+/// Both builds and the triggers index a geometry with a fault after its first
+/// finite coordinate by its header envelope, and `validate` reports it. With
+/// no header envelope the whole body is needed, so each of them fails.
+#[test]
+fn a_fault_after_the_first_coordinate_is_left_to_validate() {
+    let with_envelope = gpb_cut_multi_point(&Envelope::Xy([1.0, 3.0, 2.0, 4.0]));
+    let without = gpb_cut_multi_point(&Envelope::None);
+    let insert = "INSERT INTO pts (fid, name, geom) VALUES (2, 'cut', ?1)";
+    let expected = [(1, 10.0, 10.0, 20.0, 20.0), (2, 1.0, 3.0, 2.0, 4.0)];
+
+    for options in [
+        BulkIndexOptions::always_bulk(),
+        BulkIndexOptions::never_bulk(),
+    ] {
+        let gpkg = in_memory_with_points(&[(1, 10.0, 20.0)]);
+        gpkg.connection().execute(insert, [&with_envelope]).unwrap();
+        let layer = gpkg.layer("pts").unwrap();
+        layer.create_spatial_index_with(options).unwrap();
+        assert_eq!(rtree_rows(gpkg.connection()), expected);
+        let findings = gpkg.validate().unwrap();
+        assert!(
+            findings
+                .iter()
+                .any(|f| matches!(f, Finding::UnreadableGeometry { rows: 1, .. })),
+            "{findings:?}"
+        );
+
+        let gpkg = in_memory_with_points(&[(1, 10.0, 20.0)]);
+        gpkg.connection().execute(insert, [&without]).unwrap();
+        let layer = gpkg.layer("pts").unwrap();
+        layer.create_spatial_index_with(options).unwrap_err();
+        assert_eq!(
+            layer.spatial_index_status().unwrap(),
+            SpatialIndexStatus::Absent
+        );
+    }
+
+    let gpkg = in_memory_with_points(&[(1, 10.0, 20.0)]);
+    gpkg.layer("pts").unwrap().create_spatial_index().unwrap();
+    gpkg.connection().execute(insert, [&without]).unwrap_err();
+    gpkg.connection().execute(insert, [&with_envelope]).unwrap();
+    assert_eq!(rtree_rows(gpkg.connection()), expected);
 }
 
 /// A geometry whose GPB header has no envelope must still be indexed by the

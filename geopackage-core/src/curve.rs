@@ -474,6 +474,81 @@ fn read_geometry(
     Ok(coord.dimensions)
 }
 
+/// Returns `true` if an ISO WKB body has a coordinate whose X and Y are both
+/// finite, reading no further than the first one.
+///
+/// Agrees with [`scan`] on every body that `scan` reads: the result is the
+/// negation of [`BodyScan::empty`]. It also accepts some bodies that `scan`
+/// rejects, because it does not see a fault after the first finite coordinate.
+/// The coordinate sequence that holds that coordinate must be complete.
+///
+/// # Errors
+///
+/// As [`xy_envelope`], for a fault before the first finite coordinate.
+pub(crate) fn has_finite_coord(wkb_body: &[u8]) -> Result<bool, GeometryError> {
+    find_finite_coord(&mut Cursor::new(wkb_body), 0)
+}
+
+/// Walks the structure that [`read_geometry`] walks, and stops at the first
+/// finite coordinate.
+fn find_finite_coord(cursor: &mut Cursor<'_>, depth: u32) -> Result<bool, GeometryError> {
+    if depth > MAX_DEPTH {
+        return Err(GeometryError::NestingTooDeep);
+    }
+    let little_endian = cursor.read_byte_order()?;
+    let code = cursor.read_u32(little_endian)?;
+    let (base, coord) = decode_type(code)?;
+    match base {
+        1 => {
+            let ([x, y], _) = cursor.read_coord(little_endian, coord)?;
+            Ok(x.is_finite() && y.is_finite())
+        }
+        2 | 8 => sequence_has_finite(cursor, little_endian, coord),
+        3 => {
+            for _ in 0..cursor.read_u32(little_endian)? {
+                if sequence_has_finite(cursor, little_endian, coord)? {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        }
+        4..=7 | 9..=12 => {
+            for _ in 0..cursor.read_u32(little_endian)? {
+                if find_finite_coord(cursor, depth + 1)? {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        }
+        _ => Err(GeometryError::AbstractWkbType(code)),
+    }
+}
+
+/// Reads a counted coordinate sequence, and returns `true` if a coordinate in
+/// it is finite.
+fn sequence_has_finite(
+    cursor: &mut Cursor<'_>,
+    little_endian: bool,
+    coord: CoordLayout,
+) -> Result<bool, GeometryError> {
+    let count = cursor.read_u32(little_endian)?;
+    let words = cursor.take_coord_words(count, coord)?;
+    Ok(any_finite(words, little_endian, coord))
+}
+
+/// Returns `true` if X and Y are both finite in any coordinate of `words`.
+fn any_finite(words: &[[u8; 8]], little_endian: bool, coord: CoordLayout) -> bool {
+    let read = if little_endian {
+        f64::from_le_bytes
+    } else {
+        f64::from_be_bytes
+    };
+    words.chunks_exact(coord.stride).any(|chunk| match chunk {
+        &[x, y, ..] => read(x).is_finite() && read(y).is_finite(),
+        _ => false,
+    })
+}
+
 /// Reads a counted coordinate sequence into `bounds`.
 ///
 /// The whole sequence is taken from the cursor in one step, with one bounds

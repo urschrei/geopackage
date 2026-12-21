@@ -202,8 +202,16 @@ impl Layer<'_> {
     /// At or above it, the bulk build is used. Use
     /// [`Self::create_spatial_index_with`] to override the threshold.
     ///
+    /// The build does not check geometries. Where a geometry has an envelope in
+    /// its header, its body is read only as far as the first finite coordinate,
+    /// so a body with a fault after that point is indexed.
+    /// [`GeoPackage::validate`](crate::GeoPackage::validate) reads every body
+    /// in full and reports the ones that cannot be read.
+    ///
     /// # Errors
     ///
+    /// - An error if a geometry cannot be read as far as the build reads it.
+    ///   No index is created.
     /// - [`Error::NoGeometryColumn`] on an attribute layer (or a feature table
     ///   with no `gpkg_geometry_columns` row).
     /// - [`Error::NoPrimaryKey`] if the table has no single-column primary key
