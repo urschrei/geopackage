@@ -604,6 +604,44 @@ fn an_in_memory_database_falls_back_to_a_single_thread() {
     assert_eq!(fids_via(&gpkg, options), (1..=50).collect::<Vec<i64>>());
 }
 
+/// A read inside the caller's transaction returns that transaction's changes,
+/// which another connection cannot see.
+#[test]
+fn a_read_sees_the_callers_uncommitted_changes() {
+    let (_dir, gpkg) = layer_with_rows(300);
+    gpkg.connection()
+        .execute_batch("BEGIN; DELETE FROM pts WHERE fid BETWEEN 101 AND 200")
+        .unwrap();
+
+    let options = ArrowReadOptions::with_batch_size(32).with_threads(4);
+    let expected: Vec<i64> = (1..=100).chain(201..=300).collect();
+    assert_eq!(fids_via(&gpkg, options), expected);
+
+    gpkg.connection().execute_batch("ROLLBACK").unwrap();
+    assert_eq!(fids_via(&gpkg, options), (1..=300).collect::<Vec<i64>>());
+}
+
+/// A read inside the caller's transaction keeps that transaction's snapshot
+/// when another connection commits a change.
+#[test]
+fn a_read_keeps_the_callers_snapshot() {
+    let (dir, gpkg) = layer_with_rows(300);
+    gpkg.connection()
+        .query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))
+        .unwrap();
+    gpkg.connection()
+        .execute_batch("BEGIN; SELECT count(*) FROM pts")
+        .unwrap();
+    let other = GeoPackage::open(dir.path().join("t.gpkg")).unwrap();
+    other
+        .connection()
+        .execute_batch("DELETE FROM pts WHERE fid BETWEEN 101 AND 200")
+        .unwrap();
+
+    let options = ArrowReadOptions::with_batch_size(32).with_threads(4);
+    assert_eq!(fids_via(&gpkg, options), (1..=300).collect::<Vec<i64>>());
+}
+
 /// Dropping the reader before it is drained stops the workers rather than
 /// leaving them blocked on a channel nobody will read.
 #[test]

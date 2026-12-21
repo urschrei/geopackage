@@ -26,6 +26,13 @@ While the version is below 1.0 the API may change in any release.
   read every body in full, and report it. The same applies to a write that
   fires the index's triggers.
 
+### Fixed
+
+- `Layer::read_arrow` inside an open transaction reads that transaction's
+  data. It used threads there, and their connections saw neither the
+  transaction's uncommitted changes nor its snapshot. It now reads on one
+  thread while a transaction is open.
+
 ## [0.14.4] - 2026-11-10
 
 This release changes the QGIS plugin and its plugin repository. The crates'
