@@ -19,7 +19,8 @@
 # Usage: scripts/quick_ab.sh <bench-a> <bench-b> <datadir> [reps] [filter]
 #
 # `filter` is an extended regular expression that selects operations by name,
-# for example `arrow` or `rivers`.
+# for example `arrow` or `rivers`. `project` is an Arrow read of the geometry
+# and one other column; `project1` and `arrow1` are the one-thread reads.
 
 set -euo pipefail
 
@@ -47,7 +48,7 @@ DATASETS=(
     "rivers|rivers|hydrorivers.gpkg|-70 -10 -60 0"
     "admin|gadm|gadm_noidx.gpkg|0 45 10 55"
 )
-OPS=(scan arrow1 arrow bbox index write)
+OPS=(scan arrow1 arrow project1 project bbox index write)
 
 # Prints the arguments of one operation; `index` and `write` also prepare
 # their files, which is not measured.
@@ -57,6 +58,8 @@ op_args() {
         scan) echo "scan $src $layer geo 1" ;;
         arrow1) echo "arrow $src $layer 1 1" ;;
         arrow) echo "arrow $src $layer 1 0" ;;
+        project1) echo "arrow_projected $src $layer 1 1 1" ;;
+        project) echo "arrow_projected $src $layer 1 1 0" ;;
         bbox) echo "bbox $src $layer $box 1" ;;
         index)
             cp "$src" "$WORK/index.gpkg"
