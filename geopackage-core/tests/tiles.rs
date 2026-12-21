@@ -11,7 +11,7 @@
     reason = "clippy's allow-*-in-tests covers #[test] fns but not the free helper fns in an integration-test crate; the unwraps in these helpers are the intended failure mechanism"
 )]
 
-use geopackage_core::tiles::{TileCoord, TileError, TileMatrix, TileMatrixSet, ZoomLadder};
+use geopackage_core::tiles::{self, TileCoord, TileError, TileMatrix, TileMatrixSet, ZoomLadder};
 use hegel::generators;
 
 /// Draws two distinct finite values in `[-1e9, 1e9]`, in ascending order.
@@ -186,7 +186,48 @@ fn a_ladder_is_a_consistent_pyramid(tc: hegel::TestCase) {
     }
     let checked = set.validate(&matrices);
     assert!(checked.is_ok(), "{checked:?}");
-    assert!(geopackage_core::tiles::is_power_of_two_ladder(&matrices));
+    assert!(tiles::is_power_of_two_ladder(&matrices));
+}
+
+/// A pyramid whose grid doubles at each level is a power-of-two ladder
+/// wherever in Requirement 45's tolerance its pixel sizes are, as they can be
+/// after a writer rounds them.
+#[hegel::test]
+fn a_ladder_with_inexact_pixel_sizes_is_still_a_ladder(tc: hegel::TestCase) {
+    let (min_x, max_x) = draw_edges(&tc);
+    let (min_y, max_y) = draw_edges(&tc);
+    let set = TileMatrixSet::new(0, min_x, min_y, max_x, max_y);
+    let max_zoom = tc.draw(generators::integers::<i64>().min_value(1).max_value(6));
+    let mut matrices = set.ladder(ZoomLadder::new(0, max_zoom)).unwrap();
+    for matrix in &mut matrices {
+        let factor = || {
+            1.0 + tc.draw(
+                generators::floats::<f64>()
+                    .min_value(-0.99e-9)
+                    .max_value(0.99e-9),
+            )
+        };
+        matrix.pixel_x_size *= factor();
+        matrix.pixel_y_size *= factor();
+    }
+    // An extent with a subnormal width or height can round out of tolerance.
+    tc.assume(set.validate(&matrices).is_ok());
+    assert!(tiles::is_power_of_two_ladder(&matrices));
+}
+
+/// A valid pyramid whose grid is one tile more than doubled is not a ladder.
+/// This limits the tolerance to less than one tile.
+#[test]
+fn a_grid_one_tile_off_doubling_is_not_a_ladder() {
+    let set = TileMatrixSet::web_mercator_quad();
+    let level = |zoom_level, side: i64| {
+        let size = set.width() / side as f64;
+        TileMatrix::new(zoom_level, side, side, 1, 1, size, size)
+    };
+    let matrices = [level(0, 1 << 20), level(1, (1 << 21) + 1)];
+    let checked = set.validate(&matrices);
+    assert!(checked.is_ok(), "{checked:?}");
+    assert!(!tiles::is_power_of_two_ladder(&matrices));
 }
 
 /// `ladder` reports each documented error: an extent no tile can be measured
