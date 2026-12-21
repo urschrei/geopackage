@@ -15,8 +15,8 @@
     reason = "clippy's allow-*-in-tests covers #[test] fns but not the free helper fns in an integration-test crate; the unwraps in these helpers are the intended failure mechanism"
 )]
 
-use arrow_array::RecordBatchReader;
 use arrow_array::cast::AsArray;
+use arrow_array::{RecordBatch, RecordBatchReader};
 use geo_types::Point;
 use geopackage::arrow::ArrowReadOptions;
 use geopackage::core::types::{ColumnType, GeometryType};
@@ -239,18 +239,49 @@ fn the_hidden_geometry_still_feeds_the_exact_refilter() {
     assert_eq!(rows, 10);
 }
 
+/// A projected read uses threads, and returns what a read on one thread does.
 #[test]
-fn the_threaded_read_declines_on_a_projected_layer() {
+fn a_projected_layer_reads_on_threads() {
     let (_dir, gpkg) = points(300);
-    let projected = gpkg.layer("pts").unwrap().with_columns(&["name"]).unwrap();
-    // Small batches would qualify the layer for the parallel path; a projected
-    // layer must decline it, because the workers rebuild the layer by name and
-    // would read every column. What is observable is the schema of what comes
-    // back.
-    let options = ArrowReadOptions::with_batch_size(32).with_threads(4);
-    let (names, rows) = shape(projected.read_arrow(options).unwrap());
-    assert_eq!(names, vec!["fid", "name"]);
-    assert_eq!(rows, 300);
+    // With every other key gone, a window of 32 keys holds 16 rows. A batch
+    // on one thread holds 32 rows, so the batch size shows which path ran.
+    gpkg.connection()
+        .execute_batch("DELETE FROM pts WHERE fid % 2 = 0")
+        .unwrap();
+    let layer = || gpkg.layer("pts").unwrap();
+    let options = ArrowReadOptions::with_batch_size(32);
+    for (projected, names) in [
+        (
+            layer().with_columns(&["name"]).unwrap(),
+            vec!["fid", "name"],
+        ),
+        (
+            layer().with_columns(&["geom"]).unwrap(),
+            vec!["fid", "geom"],
+        ),
+        (layer().with_columns(&[]).unwrap(), vec!["fid"]),
+        (layer().without_geometry(), vec!["fid", "name", "rank"]),
+    ] {
+        let read = |threads| {
+            let batches = projected.read_arrow(options.with_threads(threads)).unwrap();
+            let schema = batches.schema();
+            let batches: Vec<_> = batches.map(Result::unwrap).collect();
+            let largest = batches.iter().map(|b| b.num_rows()).max().unwrap();
+            let rows: Vec<RecordBatch> = batches
+                .iter()
+                .flat_map(|b| (0..b.num_rows()).map(|row| b.slice(row, 1)))
+                .collect();
+            (schema, rows, largest)
+        };
+        let (single_schema, single, single_largest) = read(1);
+        let (schema, threaded, threaded_largest) = read(4);
+        assert_eq!((single_largest, threaded_largest), (32, 16), "{names:?}");
+        assert_eq!(threaded, single);
+        assert_eq!(schema, single_schema);
+        let fields: Vec<&str> = schema.fields().iter().map(|f| f.name().as_str()).collect();
+        assert_eq!(fields, names);
+        assert_eq!(threaded.len(), 150);
+    }
 }
 
 #[test]

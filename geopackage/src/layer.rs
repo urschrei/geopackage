@@ -91,7 +91,7 @@ pub struct Layer<'a> {
 /// The columns a projected [`Layer`] reads: a subset of its value columns, in
 /// the table's own order, and whether the geometry comes with them.
 #[derive(Debug, Clone)]
-struct Projection {
+pub(crate) struct Projection {
     value_columns: Vec<Column>,
     value_column_names: Arc<[String]>,
     geometry: bool,
@@ -250,12 +250,18 @@ impl<'a> Layer<'a> {
             .map_or(&self.value_columns, |p| &p.value_columns)
     }
 
-    /// Returns `true` if a projection is set, whatever it selects. The
-    /// parallel Arrow path is not used on a projected layer, since its workers
-    /// rebuild the layer from the table name and would read every column.
+    /// Returns the projection, or `None` if a read yields every column.
     #[cfg(feature = "arrow")]
-    pub(crate) fn is_projected(&self) -> bool {
-        self.projection.is_some()
+    pub(crate) fn projection(&self) -> Option<&Projection> {
+        self.projection.as_ref()
+    }
+
+    /// Replaces the projection with one taken from another handle to the same
+    /// table, or with none.
+    #[cfg(feature = "arrow")]
+    pub(crate) fn with_projection(mut self, projection: Option<Projection>) -> Self {
+        self.projection = projection;
+        self
     }
 
     /// Returns the names of [`Self::read_value_columns`], for a [`Feature`]
@@ -721,7 +727,9 @@ impl GeoPackage {
         self.build_layer(name, LayerKind::Attributes)
     }
 
-    fn build_layer(&self, name: &str, kind: LayerKind) -> Result<Layer<'_>> {
+    /// Opens the table `name`, which `gpkg_contents` must register with the
+    /// data type `kind` requires.
+    pub(crate) fn build_layer(&self, name: &str, kind: LayerKind) -> Result<Layer<'_>> {
         let row = self
             .connection()
             .query_row(

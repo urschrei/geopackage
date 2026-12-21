@@ -103,9 +103,8 @@ two chain onto any options value.
 - `batch_size` is rows per batch, 65,536 by default.
 - `threads` defaults to `min(4, available parallelism)`. Set it to `1` to keep
   the read on your own thread. The read uses threads only when the database is
-  a file, the connection has no open transaction, the primary key spans at
-  least two batches of values, and the layer reads every column (no
-  `with_columns` or `without_geometry`). Otherwise it
+  a file, the connection has no open transaction, and the primary key spans at
+  least two batches of values. Otherwise it
   runs single-threaded rather than failing. On threads, a batch holds fewer
   rows where the key has gaps.
 - `max_batch_bytes` limits the geometry bytes in one batch, and defaults to

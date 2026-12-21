@@ -907,8 +907,8 @@ fn feature_rows(features: geopackage::Features, schema: &arrow_schema::Schema) -
         .collect()
 }
 
-/// A threaded read of a file returns the rows a single-threaded read does,
-/// in key order. Where the key spans at least two batches, so that threads
+/// A threaded read of a file, projected or not, returns the rows a
+/// single-threaded read does, in key order. Where the key spans at least two batches, so that threads
 /// are used, each batch spans fewer than `batch_size` key values; otherwise
 /// each holds at most `batch_size` rows, as the threading documentation
 /// states.
@@ -921,7 +921,14 @@ fn a_threaded_read_matches_a_single_threaded_one(tc: hegel::TestCase) {
     let dir = tempfile::tempdir().unwrap();
     let gpkg = GeoPackage::create(dir.path().join("p.gpkg")).unwrap();
     draw_point_layer(&tc, &gpkg);
-    let layer = gpkg.layer("p").unwrap();
+    let mut layer = gpkg.layer("p").unwrap();
+    if tc.draw(generators::booleans()) {
+        let names: Vec<&str> = ["name", "n", "x", "geom"]
+            .into_iter()
+            .filter(|_| tc.draw(generators::booleans()))
+            .collect();
+        layer = layer.with_columns(&names).unwrap();
+    }
     let batch_size = tc.draw(generators::integers::<usize>().min_value(1).max_value(8));
     let threads = tc.draw(generators::integers::<usize>().min_value(2).max_value(4));
     let options = ArrowReadOptions::with_batch_size(batch_size);

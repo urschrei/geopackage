@@ -642,6 +642,47 @@ fn a_read_keeps_the_callers_snapshot() {
     assert_eq!(fids_via(&gpkg, options), (1..=300).collect::<Vec<i64>>());
 }
 
+/// An attributes table reads on threads. Each worker opens the table again, and
+/// opening it as a feature layer fails.
+#[test]
+fn an_attributes_table_reads_on_threads() {
+    let dir = tempfile::tempdir().unwrap();
+    let gpkg = GeoPackage::create(dir.path().join("a.gpkg")).unwrap();
+    let layer = gpkg
+        .create_attributes_table(
+            &TableSchemaBuilder::new("notes").column(ColumnSpec::new("n", ColumnType::Integer)),
+        )
+        .unwrap();
+    // Only odd keys, so a window of 32 keys holds 16 rows, where a batch read
+    // on one thread holds 32.
+    gpkg.connection()
+        .execute_batch(
+            "WITH RECURSIVE key(k) AS (SELECT 1 UNION ALL SELECT k + 2 FROM key WHERE k < 299) \
+             INSERT INTO notes (fid, n) SELECT k, k * 10 FROM key",
+        )
+        .unwrap();
+
+    let batches: Vec<RecordBatch> = layer
+        .read_arrow(ArrowReadOptions::with_batch_size(32).with_threads(4))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(batches.iter().map(RecordBatch::num_rows).max(), Some(16));
+    let values: Vec<i64> = batches
+        .iter()
+        .flat_map(|batch| {
+            batch
+                .column_by_name("n")
+                .unwrap()
+                .as_primitive::<Int64Type>()
+                .values()
+                .to_vec()
+        })
+        .collect();
+    let expected: Vec<i64> = (1..=299).step_by(2).map(|key| key * 10).collect();
+    assert_eq!(values, expected);
+}
+
 /// Dropping the reader before it is drained stops the workers rather than
 /// leaving them blocked on a channel nobody will read.
 #[test]
