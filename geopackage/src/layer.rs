@@ -42,8 +42,8 @@ use rusqlite::types::ValueRef as SqlValueRef;
 
 use crate::value::{ValueRef, value_ref_from_sql, value_ref_to_sql};
 use crate::{
-    Column, ConversionOptions, Error, GeoPackage, GeometryColumn, Result, TableSchema,
-    resolve_table_name, table_exists,
+    Column, ConversionOptions, Error, GeoPackage, GeometryColumn, Result, SpatialIndexStatus,
+    TableSchema, resolve_table_name, table_exists,
 };
 
 /// A handle to one feature or attribute layer of a [`GeoPackage`].
@@ -468,18 +468,14 @@ impl<'a> Layer<'a> {
     /// keeps it in step with the table. A [`SpatialIndexStatus::Stale`] index,
     /// including one with only some of its triggers, can be missing rows, so
     /// `features_in` falls back to a full scan.
-    ///
-    /// [`SpatialIndexStatus::Current`]: crate::SpatialIndexStatus::Current
-    /// [`SpatialIndexStatus::Legacy`]: crate::SpatialIndexStatus::Legacy
-    /// [`SpatialIndexStatus::Stale`]: crate::SpatialIndexStatus::Stale
     pub fn has_spatial_index(&self) -> Result<bool> {
         if self.pk_column.is_none() {
             return Ok(false);
         }
-        Ok(matches!(
-            self.spatial_index_status()?,
-            crate::SpatialIndexStatus::Current | crate::SpatialIndexStatus::Legacy
-        ))
+        Ok(match self.spatial_index_status()? {
+            SpatialIndexStatus::Current | SpatialIndexStatus::Legacy => true,
+            SpatialIndexStatus::Absent | SpatialIndexStatus::Stale => false,
+        })
     }
 
     /// Reads the RTree trigger names on this layer's table for `column` from
