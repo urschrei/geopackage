@@ -67,6 +67,61 @@ fn rtree_rows(gpkg: &GeoPackage) -> Vec<(i64, f64, f64)> {
         .unwrap()
 }
 
+/// A `DATETIME` is stored normalised to UTC and floored to the millisecond. One
+/// that has no such form is an error from every write path, and leaves the row
+/// as it was.
+#[test]
+fn a_datetime_the_strict_form_cannot_store_is_rejected() {
+    let (_dir, gpkg) = gpkg();
+    gpkg.create_layer(
+        &TableSchemaBuilder::new("log")
+            .geometry(GeometrySpec::new(GeometryType::Point, 4326))
+            .column(ColumnSpec::new("seen", ColumnType::DateTime)),
+    )
+    .unwrap();
+    let layer = gpkg.layer("log").unwrap();
+
+    let offset = DateTime::parse_lenient("2026-07-24T12:34:56.7899+02:00").unwrap();
+    let past_9999 = DateTime::parse_lenient("9999-12-31T23:30:00-01:00").unwrap();
+    let before_0 = DateTime::parse_lenient("0000-01-01T00:30:00+01:00").unwrap();
+    let no_such_hour = DateTime { hour: 24, ..offset };
+    let no_such_hour_utc = DateTime {
+        offset_minutes: Some(0),
+        ..no_such_hour
+    };
+
+    let mut writer = layer.writer().unwrap();
+    let fid = writer
+        .insert_row(None, &[ValueRef::DateTime(offset)])
+        .unwrap();
+    for bad in [past_9999, before_0, no_such_hour, no_such_hour_utc] {
+        let value = ValueRef::DateTime(bad);
+        for result in [
+            writer.insert_row(None, &[value]).map(drop),
+            writer.update_row(fid, &[value]).map(drop),
+            writer.update_column(fid, "seen", value).map(drop),
+        ] {
+            match result {
+                Err(Error::InvalidDateTimeValue { column, text, .. }) => {
+                    assert_eq!((column, text), ("seen".to_owned(), bad.to_string()));
+                }
+                other => panic!("expected InvalidDateTimeValue for {bad}, got {other:?}"),
+            }
+        }
+    }
+    writer.commit().unwrap();
+
+    let stored: Vec<String> = gpkg
+        .connection()
+        .prepare("SELECT seen FROM log")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(stored, ["2026-07-24T10:34:56.789Z"]);
+}
+
 #[test]
 fn roundtrip_geometries_and_values() {
     let (_dir, gpkg) = gpkg();
