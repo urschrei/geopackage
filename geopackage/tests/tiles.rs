@@ -246,6 +246,22 @@ fn a_power_of_two_pyramid_registers_no_extension() {
     );
 }
 
+/// Pixel sizes written to nine decimals are within the tolerance of
+/// Requirement 45 up to zoom 20, but the sizes at zooms 18 and 19 are not
+/// within one tolerance of a factor of two.
+#[test]
+fn a_pyramid_with_rounded_pixel_sizes_needs_no_extension() {
+    let (_dir, gpkg) = gpkg();
+    let quad = TileMatrixSet::web_mercator_quad();
+    let mut matrices = quad.ladder(ZoomLadder::new(0, 20)).unwrap();
+    for matrix in &mut matrices {
+        matrix.pixel_x_size = (matrix.pixel_x_size * 1e9).round() / 1e9;
+        matrix.pixel_y_size = (matrix.pixel_y_size * 1e9).round() / 1e9;
+    }
+    gpkg.create_tile_pyramid(&TilePyramidBuilder::new("basemap", quad).matrices(matrices))
+        .unwrap();
+}
+
 #[test]
 fn pyramids_open_and_enumerate() {
     let (_dir, gpkg) = gpkg();

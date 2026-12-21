@@ -40,6 +40,14 @@ While the version is below 1.0 the API may change in any release.
 - `Layer::cursor_in` selects no feature for a box with a NaN edge, as
   `Layer::features_in` does. On a layer with no usable spatial index the
   cursor returned an error.
+- `GeoPackage::create_tile_pyramid` accepts every valid pyramid whose grid
+  doubles at each zoom level. It returned `Error::ZoomOtherNotEnabled` for
+  some with inexact pixel sizes, such as a web mercator pyramid to zoom 19
+  with sizes written to nine decimals, and with
+  `TilePyramidBuilder::allow_zoom_other` it registered `gpkg_zoom_other` for
+  them. `is_power_of_two_ladder` now allows twice the tolerance of
+  Requirement 45, because each of the two levels it compares can differ by
+  that tolerance.
 
 ## [0.14.4] - 2026-11-10
 

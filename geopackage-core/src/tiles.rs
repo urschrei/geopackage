@@ -662,13 +662,15 @@ impl TileMatrix {
 }
 
 /// Returns `true` if these zoom levels form the spec's default ladder, in
-/// which each level's pixel size is exactly half that of the level below it.
+/// which each level's pixel size is half that of the level below it.
 ///
 /// Any other pyramid is legal, but only with `gpkg_zoom_other` registered
-/// against its table. The comparison uses the same relative tolerance as
-/// Requirement 45 because a halved pixel size is usually derived rather than
-/// written down. A pyramid of fewer than two levels has no interval that could
-/// differ from a factor of two, so it counts as a ladder.
+/// against its table. The comparison uses twice the relative tolerance of
+/// Requirement 45. [`TileMatrixSet::validate`] compares each level with the
+/// extent, so two valid levels can differ from the extent in opposite
+/// directions, by one tolerance each. A pyramid of fewer than two levels has
+/// no interval that could differ from a factor of two, so it counts as a
+/// ladder.
 pub fn is_power_of_two_ladder(matrices: &[TileMatrix]) -> bool {
     let mut sorted: Vec<&TileMatrix> = matrices.iter().collect();
     sorted.sort_unstable_by_key(|matrix| matrix.zoom_level);
@@ -682,8 +684,9 @@ pub fn is_power_of_two_ladder(matrices: &[TileMatrix]) -> bool {
         ]
         .iter()
         .all(|(lower, upper)| {
-            let halved = lower / 2.0;
-            (halved - upper).abs() <= EXTENT_TOLERANCE * halved.abs().max(upper.abs())
+            // Subtracted twice: `2.0 * upper` can overflow, and `lower / 2.0`
+            // rounds a subnormal size.
+            (lower - upper - upper).abs() <= 2.0 * EXTENT_TOLERANCE * lower.abs()
         })
     })
 }
