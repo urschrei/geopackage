@@ -47,6 +47,8 @@ impl Layer<'_> {
     /// - **The database is a file.** Workers read through their own
     ///   connections, and a `:memory:` database is private to the connection
     ///   that created it.
+    /// - **The connection has no open transaction.** A worker's connection
+    ///   sees neither the transaction's uncommitted changes nor its snapshot.
     /// - **The primary key spans at least two batches**: its largest and
     ///   smallest values differ by at least `2 * batch_size - 1`. Below that,
     ///   opening connections and starting threads costs more than it saves.
@@ -571,6 +573,9 @@ impl Layer<'_> {
     /// Returns the worker pool for this read, or `None` if the conditions in
     /// [`Self::read_arrow`] don't hold.
     fn parallel_source(&self, options: ArrowReadOptions) -> Result<Option<ParallelBatches>> {
+        if !self.gpkg().connection().is_autocommit() {
+            return Ok(None);
+        }
         let Some(path) = database_path(self.gpkg().connection())? else {
             return Ok(None);
         };
