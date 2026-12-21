@@ -21,7 +21,7 @@
 //! library version:
 //!
 //! ```text
-//! cargo install --version 0.19.2 gungraun-runner
+//! cargo install --version 0.20.0 gungraun-runner
 //! cargo bench -p geopackage --bench alloc
 //! ```
 //!
