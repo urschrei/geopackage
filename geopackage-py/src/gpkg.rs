@@ -238,14 +238,14 @@ impl PyGeoPackage {
         self.with(py, |g| Ok(g.version().to_string()))
     }
 
-    /// What a lenient open accepted, one message per defect.
+    /// Returns the defects that a lenient open accepted, one message for each.
     fn open_warnings(&self, py: Python<'_>) -> PyGpkgResult<Vec<String>> {
         self.with(py, |g| {
             Ok(g.open_warnings().iter().map(ToString::to_string).collect())
         })
     }
 
-    /// The rows of ``gpkg_contents``, as dictionaries with the keys
+    /// Returns the rows of ``gpkg_contents``, as dictionaries with the keys
     /// ``table_name``, ``data_type``, ``identifier``, ``srs_id`` and
     /// ``bounds`` (``(min_x, min_y, max_x, max_y)`` or ``None``).
     fn contents<'py>(&self, py: Python<'py>) -> PyGpkgResult<Vec<Bound<'py, PyDict>>> {
@@ -268,7 +268,7 @@ impl PyGeoPackage {
             .collect()
     }
 
-    /// The names of the feature layers.
+    /// Returns the names of the feature layers.
     fn layer_names(&self, py: Python<'_>) -> PyGpkgResult<Vec<String>> {
         self.with(py, |g| {
             Ok(g.layers()?
@@ -278,8 +278,8 @@ impl PyGeoPackage {
         })
     }
 
-    /// The names of the attribute tables: non-spatial tables registered in
-    /// ``gpkg_contents``.
+    /// Returns the names of the attribute tables: non-spatial tables
+    /// registered in ``gpkg_contents``.
     fn attribute_table_names(&self, py: Python<'_>) -> PyGpkgResult<Vec<String>> {
         self.with(py, |g| {
             Ok(g.contents()?
@@ -290,17 +290,19 @@ impl PyGeoPackage {
         })
     }
 
-    /// The feature layer `name`.
+    /// Returns the feature layer `name`. Raises ``KeyError`` if the file has
+    /// no such layer.
     fn layer(slf: &Bound<'_, Self>, name: &str) -> PyGpkgResult<PyLayer> {
         PyLayer::resolve(slf, name, LayerKind::Features)
     }
 
-    /// The attribute table `name`, as a `Layer` with no geometry column.
+    /// Returns the attribute table `name`, as a `Layer` with no geometry
+    /// column. Raises ``KeyError`` if the file has no such table.
     fn attributes(slf: &Bound<'_, Self>, name: &str) -> PyGpkgResult<PyLayer> {
         PyLayer::resolve(slf, name, LayerKind::Attributes)
     }
 
-    /// Every feature layer.
+    /// Returns every feature layer.
     fn layers(slf: &Bound<'_, Self>) -> PyGpkgResult<Vec<PyLayer>> {
         let names = slf.get().layer_names(slf.py())?;
         names
@@ -411,12 +413,12 @@ impl PyGeoPackage {
         self.with(py, |g| g.add_srs(&srs))
     }
 
-    /// The SRS row `srs_id`, or ``None``.
+    /// Returns the SRS row `srs_id`, or ``None``.
     fn srs(&self, py: Python<'_>, srs_id: i32) -> PyGpkgResult<Option<PySrs>> {
         Ok(self.with(py, |g| g.srs(srs_id))?.map(PySrs))
     }
 
-    /// Every SRS row.
+    /// Returns every SRS row.
     fn srs_list(&self, py: Python<'_>) -> PyGpkgResult<Vec<PySrs>> {
         Ok(self
             .with(py, GeoPackage::srs_list)?
@@ -425,10 +427,10 @@ impl PyGeoPackage {
             .collect())
     }
 
-    /// What this crate can see wrong with the file, most severe first.
+    /// Checks the file and returns the findings, most severe first. The file
+    /// is unchanged.
     ///
-    /// The checks are this crate's, not the OGC test suite's; an empty list
-    /// is not a conformance claim.
+    /// The OGC test suite is the authority on conformance.
     fn validate(&self, py: Python<'_>) -> PyGpkgResult<Vec<PyFinding>> {
         let findings = self.with(py, GeoPackage::validate)?;
         Ok(findings
@@ -451,14 +453,14 @@ impl PyGeoPackage {
             .collect())
     }
 
-    /// The rows of ``gpkg_extensions``, each classified by this crate's
-    /// support for it.
+    /// Returns the rows of ``gpkg_extensions``, each classified by this
+    /// library's support for it.
     fn extensions(&self, py: Python<'_>) -> PyGpkgResult<Vec<PyExtension>> {
         let rows = self.with(py, GeoPackage::extensions)?;
         Ok(rows.iter().map(PyExtension::from_row).collect())
     }
 
-    /// The names of the tiled gridded coverages.
+    /// Returns the names of the tiled gridded coverages.
     fn coverage_names(&self, py: Python<'_>) -> PyGpkgResult<Vec<String>> {
         self.with(py, |g| {
             Ok(g.coverages()?
@@ -468,7 +470,8 @@ impl PyGeoPackage {
         })
     }
 
-    /// The tiled gridded coverage `name`.
+    /// Returns the tiled gridded coverage `name`. Raises ``KeyError`` if the
+    /// file has no such coverage.
     fn coverage(slf: &Bound<'_, Self>, name: &str) -> PyGpkgResult<PyCoverage> {
         PyCoverage::resolve(slf, name)
     }

@@ -268,7 +268,7 @@ impl PyCoverage {
         self.matrices.iter().map(|m| m.zoom_level).collect()
     }
 
-    /// The number of stored tiles, at one zoom level or in all.
+    /// Returns the number of stored tiles, at one zoom level or in all.
     #[pyo3(signature = (zoom = None))]
     fn tile_count(&self, py: Python<'_>, zoom: Option<i64>) -> PyGpkgResult<i64> {
         self.with(py, |c| match zoom {
@@ -277,7 +277,7 @@ impl PyCoverage {
         })
     }
 
-    /// The bounds of one tile, ``(min_x, min_y, max_x, max_y)``.
+    /// Returns the bounds of one tile, ``(min_x, min_y, max_x, max_y)``.
     fn tile_bounds(&self, zoom: i64, column: i64, row: i64) -> PyGpkgResult<(f64, f64, f64, f64)> {
         let zoom = self.zoom(Some(zoom))?;
         let matrix = self
@@ -295,8 +295,8 @@ impl PyCoverage {
         self.with(py, |c| c.validate())
     }
 
-    /// Values at positions in the coverage's SRS, as a list parallel to
-    /// `points` (``(x, y)`` pairs).
+    /// Returns the values at `points`, ``(x, y)`` pairs in the coverage's SRS,
+    /// as a list in the same order.
     ///
     /// `zoom` defaults to the most detailed level. `interpolation` is
     /// ``"nearest"`` or ``"bilinear"``. Tiles are decoded once and kept for
@@ -320,7 +320,7 @@ impl PyCoverage {
         })
     }
 
-    /// The stored bytes of one tile, or ``None``.
+    /// Returns the stored bytes of one tile, or ``None``.
     fn tile(
         &self,
         py: Python<'_>,
@@ -331,8 +331,8 @@ impl PyCoverage {
         self.with(py, |c| c.get_tile(TileCoord::new(zoom, column, row)))
     }
 
-    /// One tile's values, as ``(width, height, values)`` with `values` in
-    /// row-major order from the top-left, or ``None`` if the tile is not
+    /// Returns one tile's values, as ``(width, height, values)`` with `values`
+    /// in row-major order from the top-left, or ``None`` if the tile is not
     /// stored.
     fn samples(
         &self,
@@ -359,8 +359,8 @@ impl PyCoverage {
         })
     }
 
-    /// Recorded and calculated statistics for every stored tile, at one zoom
-    /// level or all of them.
+    /// Returns recorded and calculated statistics for every stored tile, at
+    /// one zoom level or all of them.
     ///
     /// Each entry is a dictionary with ``zoom``, ``column``, ``row``, the
     /// recorded ``scale``, ``offset``, ``min``, ``max``, ``mean`` and
