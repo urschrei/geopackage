@@ -21,6 +21,13 @@ While the version is below 1.0 the API may change in any release.
   of earlier versions, which can be one step further out. Queries return the
   same rows, and `Layer::audit_spatial_index` accepts both.
 
+### Fixed
+
+- `Layer::arrow_schema` and the Arrow reads describe an SRS that is not an
+  EPSG one with the WKT in the file. They gave its `srs_id` as an EPSG code,
+  such as `EPSG:100000`, which readers cannot resolve. An EPSG SRS stored
+  under another `srs_id` is identified by its EPSG code.
+
 ## [0.14.5] - 2026-12-21
 
 ### Changed
