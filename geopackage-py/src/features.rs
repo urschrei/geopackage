@@ -22,6 +22,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyList, PyTuple};
 
 use crate::convert::{DateTypes, quote_ident, value_to_py};
+use crate::layer::LayerKind;
 use crate::{GeoPackageError, PyGpkgResult};
 
 /// Chunks that can wait in the channel before the reader blocks.
@@ -32,7 +33,7 @@ const CHANNEL_DEPTH: usize = 4;
 pub(crate) struct LayerQuery {
     pub(crate) path: PathBuf,
     pub(crate) table: String,
-    pub(crate) attributes: bool,
+    pub(crate) kind: LayerKind,
     pub(crate) bbox: Option<BoundingBox>,
     pub(crate) where_clause: Option<String>,
     pub(crate) params: Vec<Value>,
@@ -45,12 +46,7 @@ pub(crate) struct LayerQuery {
 impl LayerQuery {
     /// Opens the layer, with the query's projection and conversion.
     pub(crate) fn layer<'g>(&self, gpkg: &'g GeoPackage) -> geopackage::Result<Layer<'g>> {
-        let layer = if self.attributes {
-            gpkg.attributes(&self.table)?
-        } else {
-            gpkg.layer(&self.table)?
-        }
-        .with_conversion_options(self.conversion);
+        let layer = self.kind.open(gpkg, &self.table, self.conversion)?;
         match &self.columns {
             Some(names) => {
                 let mut names: Vec<&str> = names.iter().map(String::as_str).collect();

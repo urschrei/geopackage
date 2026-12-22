@@ -23,7 +23,7 @@ use serde_json::Value;
 use crate::PyGpkgResult;
 use crate::ewkb::type_code;
 use crate::gpkg::{PyGeoPackage, epsg_code, parse_geometry_type};
-use crate::layer::PyLayer;
+use crate::layer::{LayerKind, PyLayer};
 use crate::transaction::in_transaction;
 
 const EXTENSION_NAME: &str = "ARROW:extension:name";
@@ -337,7 +337,10 @@ impl PyGeoPackage {
                 "the data's CRS has no EPSG code: add it with add_srs, and give its srs_id",
             ));
         }
-        let is_attributes = input.geometry.is_none();
+        let kind = match input.geometry {
+            Some(_) => LayerKind::Features,
+            None => LayerKind::Attributes,
+        };
         let table = name.clone();
         slf.get().with(slf.py(), move |g| {
             in_transaction::<_, PyErr>(g, || {
@@ -385,7 +388,7 @@ impl PyGeoPackage {
                 Ok(Ok(()))
             })
         })??;
-        PyLayer::resolve(slf, &name, is_attributes)
+        PyLayer::resolve(slf, &name, kind)
     }
 }
 

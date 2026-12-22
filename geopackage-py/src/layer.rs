@@ -78,39 +78,47 @@ impl PyGeometryColumn {
 pub struct PyLayer {
     pub(crate) gpkg: Py<PyGeoPackage>,
     name: String,
-    attributes: bool,
+    kind: LayerKind,
     fields: Vec<PyField>,
     pub(crate) geometry: Option<GeometryColumn>,
     primary_key: Option<String>,
 }
 
-/// Opens the Rust handle for a layer of `gpkg`, converting values by
-/// `conversion`.
-fn open_layer<'g>(
-    gpkg: &'g GeoPackage,
-    name: &str,
-    attributes: bool,
-    conversion: ConversionOptions,
-) -> geopackage::Result<Layer<'g>> {
-    let layer = if attributes {
-        gpkg.attributes(name)?
-    } else {
-        gpkg.layer(name)?
-    };
-    Ok(layer.with_conversion_options(conversion))
+/// The kind of table that a `Layer` names.
+#[derive(Clone, Copy)]
+pub(crate) enum LayerKind {
+    Features,
+    Attributes,
+}
+
+impl LayerKind {
+    /// Opens the Rust handle for the table `name` of `gpkg`, converting values
+    /// by `conversion`.
+    pub(crate) fn open<'g>(
+        self,
+        gpkg: &'g GeoPackage,
+        name: &str,
+        conversion: ConversionOptions,
+    ) -> geopackage::Result<Layer<'g>> {
+        let layer = match self {
+            Self::Features => gpkg.layer(name)?,
+            Self::Attributes => gpkg.attributes(name)?,
+        };
+        Ok(layer.with_conversion_options(conversion))
+    }
 }
 
 impl PyLayer {
     pub(crate) fn resolve(
         gpkg: &Bound<'_, PyGeoPackage>,
         name: &str,
-        attributes: bool,
+        kind: LayerKind,
     ) -> PyGpkgResult<Self> {
         let conversion = conversion_options();
         let (fields, geometry, primary_key) = gpkg
             .get()
             .with(gpkg.py(), |g| {
-                let layer = open_layer(g, name, attributes, conversion)?;
+                let layer = kind.open(g, name, conversion)?;
                 let geometry = layer.geometry_column().cloned();
                 let pk = layer.primary_key_column().map(str::to_owned);
                 let fields = layer
@@ -132,9 +140,9 @@ impl PyLayer {
             .or_else(|error| {
                 // `with` has already turned the error into a Python one; look
                 // the layer up again only to choose the exception type.
-                let missing = gpkg.get().with(gpkg.py(), |g| {
-                    Ok(open_layer(g, name, attributes, conversion).err())
-                })?;
+                let missing = gpkg
+                    .get()
+                    .with(gpkg.py(), |g| Ok(kind.open(g, name, conversion).err()))?;
                 match missing {
                     Some(e) => Err(lookup_error("layer", name, e)),
                     None => Err(error),
@@ -143,7 +151,7 @@ impl PyLayer {
         Ok(Self {
             gpkg: gpkg.clone().unbind(),
             name: name.to_owned(),
-            attributes,
+            kind,
             fields,
             geometry,
             primary_key,
@@ -165,11 +173,11 @@ impl PyLayer {
         py: Python<'_>,
         f: impl FnOnce(&GeoPackage, Layer<'_>) -> geopackage::Result<R> + Send,
     ) -> PyGpkgResult<R> {
-        let (name, attributes) = (self.name.as_str(), self.attributes);
+        let (name, kind) = (self.name.as_str(), self.kind);
         let conversion = conversion_options();
         self.gpkg
             .get()
-            .with(py, |g| f(g, open_layer(g, name, attributes, conversion)?))
+            .with(py, |g| f(g, kind.open(g, name, conversion)?))
     }
 }
 
@@ -234,7 +242,7 @@ impl PyLayer {
         Ok(LayerQuery {
             path: self.gpkg.get().path().clone(),
             table: self.name.clone(),
-            attributes: self.attributes,
+            kind: self.kind,
             bbox: bbox.map(|(a, b, c, d)| BoundingBox::new(a, b, c, d)),
             where_clause,
             params: params
@@ -667,12 +675,13 @@ impl PyLayer {
         }
         let wkb = self.srids(py)?.iso_wkb(wkb)?;
         let pk = self.primary_key.as_deref().unwrap_or("rowid").to_owned();
-        let (name, attributes) = (self.name.as_str(), self.attributes);
+        let (name, kind) = (self.name.as_str(), self.kind);
         let conversion = conversion_options();
         self.gpkg.get().with(py, |g| {
-            let layer = open_layer(g, name, attributes, conversion)?;
+            let layer = kind.open(g, name, conversion)?;
             let clause = format!("{} = ?1", crate::convert::quote_ident(&pk));
-            let current = open_layer(g, name, attributes, conversion)?
+            let current = kind
+                .open(g, name, conversion)?
                 .without_geometry()
                 .select(&clause, &[ValueRef::Integer(fid)])?
                 .next()
