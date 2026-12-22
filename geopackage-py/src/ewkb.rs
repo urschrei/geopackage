@@ -23,12 +23,7 @@ pub(crate) struct IsoWkb {
 /// Converts `wkb` to ISO WKB. WKB without extended type codes is returned as
 /// it is. So is WKB that this cannot follow, and the write reports its error.
 pub(crate) fn to_iso(wkb: Vec<u8>) -> IsoWkb {
-    let mut reader = Reader { rest: &wkb };
-    let extended = reader
-        .order()
-        .and_then(|little| reader.u32(little))
-        .is_some_and(|code| code & FLAGS != 0);
-    if extended {
+    if type_code(&wkb).is_some_and(|code| code & FLAGS != 0) {
         let mut out = Vec::with_capacity(wkb.len());
         let mut reader = Reader { rest: &wkb };
         if let Some(srid) = geometry(&mut reader, &mut out, 0)
@@ -40,19 +35,27 @@ pub(crate) fn to_iso(wkb: Vec<u8>) -> IsoWkb {
     IsoWkb { wkb, srid: None }
 }
 
+/// The type code of the outer geometry, or `None` for WKB that ends before it
+/// or has an unknown byte order.
+pub(crate) fn type_code(wkb: &[u8]) -> Option<u32> {
+    let mut reader = Reader { rest: wkb };
+    let order = reader.order()?;
+    reader.u32(order)
+}
+
 /// Copies one geometry, with ISO type codes, and returns its SRID. `None` for
 /// malformed input.
 fn geometry(reader: &mut Reader<'_>, out: &mut Vec<u8>, depth: u32) -> Option<Option<u32>> {
     if depth > MAX_DEPTH {
         return None;
     }
-    let little = reader.order()?;
-    out.push(u8::from(little));
-    let code = reader.u32(little)?;
+    let order = reader.order()?;
+    out.push(order.marker());
+    let code = reader.u32(order)?;
     let srid = if code & SRID_FLAG == 0 {
         None
     } else {
-        Some(reader.u32(little)?)
+        Some(reader.u32(order)?)
     };
 
     let type_code = code & !FLAGS;
@@ -73,16 +76,15 @@ fn geometry(reader: &mut Reader<'_>, out: &mut Vec<u8>, depth: u32) -> Option<Op
         _ => return None,
     };
     let put = |out: &mut Vec<u8>, value: u32| {
-        out.extend(if little {
-            value.to_le_bytes()
-        } else {
-            value.to_be_bytes()
+        out.extend(match order {
+            ByteOrder::Big => value.to_be_bytes(),
+            ByteOrder::Little => value.to_le_bytes(),
         });
     };
     put(out, iso);
 
     let points = |reader: &mut Reader<'_>, out: &mut Vec<u8>| -> Option<()> {
-        let count = reader.u32(little)?;
+        let count = reader.u32(order)?;
         put(out, count);
         let bytes = usize::try_from(count).ok()?.checked_mul(ordinates * 8)?;
         out.extend(reader.take(bytes)?);
@@ -95,7 +97,7 @@ fn geometry(reader: &mut Reader<'_>, out: &mut Vec<u8>, depth: u32) -> Option<Op
         2 | 8 => points(reader, out)?,
         // Polygon, Triangle
         3 | 17 => {
-            let rings = reader.u32(little)?;
+            let rings = reader.u32(order)?;
             put(out, rings);
             for _ in 0..rings {
                 points(reader, out)?;
@@ -104,7 +106,7 @@ fn geometry(reader: &mut Reader<'_>, out: &mut Vec<u8>, depth: u32) -> Option<Op
         // The types made of other geometries: multi types, collections,
         // compound curves, curve polygons, polyhedral surfaces and TINs.
         4..=7 | 9..=12 | 15 | 16 => {
-            let members = reader.u32(little)?;
+            let members = reader.u32(order)?;
             put(out, members);
             for _ in 0..members {
                 geometry(reader, out, depth + 1)?;
@@ -113,6 +115,23 @@ fn geometry(reader: &mut Reader<'_>, out: &mut Vec<u8>, depth: u32) -> Option<Op
         _ => return None,
     }
     Some(srid)
+}
+
+/// The byte order of one geometry in WKB.
+#[derive(Clone, Copy)]
+enum ByteOrder {
+    Big,
+    Little,
+}
+
+impl ByteOrder {
+    /// The byte that WKB gives the order by.
+    fn marker(self) -> u8 {
+        match self {
+            Self::Big => 0,
+            Self::Little => 1,
+        }
+    }
 }
 
 struct Reader<'a> {
@@ -126,21 +145,20 @@ impl<'a> Reader<'a> {
         Some(taken)
     }
 
-    /// Reads a byte order marker: `true` for little-endian.
-    fn order(&mut self) -> Option<bool> {
+    /// Reads a byte order marker.
+    fn order(&mut self) -> Option<ByteOrder> {
         match self.take(1)? {
-            [0] => Some(false),
-            [1] => Some(true),
+            [0] => Some(ByteOrder::Big),
+            [1] => Some(ByteOrder::Little),
             _ => None,
         }
     }
 
-    fn u32(&mut self, little: bool) -> Option<u32> {
+    fn u32(&mut self, order: ByteOrder) -> Option<u32> {
         let bytes = *self.take(4)?.first_chunk::<4>()?;
-        Some(if little {
-            u32::from_le_bytes(bytes)
-        } else {
-            u32::from_be_bytes(bytes)
+        Some(match order {
+            ByteOrder::Big => u32::from_be_bytes(bytes),
+            ByteOrder::Little => u32::from_le_bytes(bytes),
         })
     }
 }
