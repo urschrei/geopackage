@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-23
+
 The first release on PyPI, as `pygpkg`. Before it, the module was built only
 for the QGIS plugin, as `geopackage_rs`.
 
@@ -16,7 +18,6 @@ for the QGIS plugin, as `geopackage_rs`.
 - `Layer.read_arrow` reads a layer as an Arrow stream, and
   `GeoPackage.write_arrow` and `Layer.write_arrow` write Arrow data, for
   GeoPandas, PyArrow and other libraries with the Arrow PyCapsule interface.
-
 - The type stubs have docstrings, which editors show. The book has a Python
   guide and a reference.
 - `Layer.insert`, `update_attributes`, `update_geometry` and query parameters
@@ -44,3 +45,6 @@ for the QGIS plugin, as `geopackage_rs`.
 - `Layer.features` raises `GeoPackageError` if its reader thread stops before
   the last row. The iteration ended without an error, as if the layer had no
   more rows.
+
+[Unreleased]: https://github.com/urschrei/geopackage/compare/python-v0.15.0...HEAD
+[0.15.0]: https://github.com/urschrei/geopackage/releases/tag/python-v0.15.0
