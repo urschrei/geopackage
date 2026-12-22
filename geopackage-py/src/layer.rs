@@ -407,7 +407,7 @@ impl PyLayer {
     }
 
     /// The value columns, in table order. Rows read from and written to the
-    /// layer carry their values in this order.
+    /// layer have their values in this order.
     #[getter]
     fn fields(&self) -> Vec<PyField> {
         self.fields.clone()
@@ -438,28 +438,29 @@ impl PyLayer {
         })
     }
 
-    /// The number of rows.
+    /// Returns the number of rows.
     fn count(&self, py: Python<'_>) -> PyGpkgResult<u64> {
         self.with(py, |l| l.count())
     }
 
-    /// The extent recorded in ``gpkg_contents``, as ``(min_x, min_y, max_x,
-    /// max_y)``, or ``None``.
+    /// Returns the extent recorded in ``gpkg_contents``, as ``(min_x, min_y,
+    /// max_x, max_y)``, or ``None``.
     fn extent(&self, py: Python<'_>) -> PyGpkgResult<Option<(f64, f64, f64, f64)>> {
         Ok(self
             .with(py, |l| l.extent())?
             .map(|b| (b.min_x, b.min_y, b.max_x, b.max_y)))
     }
 
-    /// Measures the extent from the geometries and records it.
+    /// Measures the extent from the geometries, records it, and returns it.
     fn recompute_extent(&self, py: Python<'_>) -> PyGpkgResult<Option<(f64, f64, f64, f64)>> {
         Ok(self
             .with(py, |l| l.recompute_extent())?
             .map(|b| (b.min_x, b.min_y, b.max_x, b.max_y)))
     }
 
-    /// ``"current"``, ``"legacy"`` (pre-1.4 or mixed triggers), ``"stale"``
-    /// (out of step with the table) or ``"absent"``.
+    /// Returns the state of the spatial index: ``"current"``, ``"legacy"``
+    /// (pre-1.4 or mixed triggers), ``"stale"`` (the virtual table or a
+    /// trigger is missing) or ``"absent"``.
     fn spatial_index_status(&self, py: Python<'_>) -> PyGpkgResult<String> {
         self.with(
             py,
@@ -467,7 +468,7 @@ impl PyLayer {
         )
     }
 
-    /// Whether bounding-box reads use an RTree.
+    /// Returns ``True`` if bounding-box reads use an RTree.
     fn has_spatial_index(&self, py: Python<'_>) -> PyGpkgResult<bool> {
         self.with(py, |l| l.has_spatial_index())
     }
@@ -506,7 +507,7 @@ impl PyLayer {
         self.with(py, |l| l.drop_spatial_index())
     }
 
-    /// Compares the index with the table, as a dictionary with the keys
+    /// Compares the index with the table. Returns a dictionary with the keys
     /// ``indexable``, ``entries``, ``missing``, ``extra``, ``not_covering``
     /// and ``consistent``.
     fn audit_spatial_index<'py>(&self, py: Python<'py>) -> PyGpkgResult<Bound<'py, PyDict>> {
@@ -521,7 +522,7 @@ impl PyLayer {
         Ok(dict)
     }
 
-    /// The ``gpkg_extensions`` rows that name this table.
+    /// Returns the ``gpkg_extensions`` rows that name this table.
     fn extensions(&self, py: Python<'_>) -> PyGpkgResult<Vec<PyExtension>> {
         let rows = self.with(py, |l| l.extensions())?;
         Ok(rows.iter().map(PyExtension::from_row).collect())
@@ -564,8 +565,8 @@ impl PyLayer {
         PyFeatureIterator::start(query, chunk_size.max(1), selected)
     }
 
-    /// The row with feature id `fid`, as a ``(fid, wkb, values)`` tuple, or
-    /// ``None``.
+    /// Returns the row with feature id `fid`, as a ``(fid, wkb, values)``
+    /// tuple, or ``None``.
     fn get<'py>(&self, py: Python<'py>, fid: i64) -> PyGpkgResult<Option<Bound<'py, PyTuple>>> {
         let pk = self.primary_key.as_deref().unwrap_or("rowid");
         let clause = if pk == "rowid" {
@@ -664,8 +665,7 @@ impl PyLayer {
     }
 
     /// Replaces the geometry of row `fid`, keeping its values. `wkb` is as for
-    /// :meth:`insert`.
-    /// Returns ``False`` if there is no such row.
+    /// :meth:`insert`. Returns ``False`` if there is no such row.
     fn update_geometry(&self, py: Python<'_>, fid: i64, wkb: Vec<u8>) -> PyGpkgResult<bool> {
         if self.geometry.is_none() {
             return Err(PyValueError::new_err(format!(
