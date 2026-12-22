@@ -10,3 +10,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 The first release on PyPI, as `pygpkg`. Before it, the module was built only
 for the QGIS plugin, as `geopackage_rs`.
+
+### Added
+
+- `Layer.read_arrow` reads a layer as an Arrow stream, and
+  `GeoPackage.write_arrow` and `Layer.write_arrow` write Arrow data, for
+  GeoPandas, PyArrow and other libraries with the Arrow PyCapsule interface.

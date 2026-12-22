@@ -26,6 +26,8 @@ use pyo3::prelude::*;
 
 #[cfg(feature = "arrow")]
 mod arrow;
+#[cfg(feature = "arrow")]
+mod arrow_write;
 mod convert;
 mod coverage;
 mod features;

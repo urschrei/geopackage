@@ -72,11 +72,11 @@ impl PyGeometryColumn {
 /// table afterwards is not seen until the layer is looked up again.
 #[pyclass(name = "Layer", module = "pygpkg", frozen)]
 pub struct PyLayer {
-    gpkg: Py<PyGeoPackage>,
+    pub(crate) gpkg: Py<PyGeoPackage>,
     name: String,
     attributes: bool,
     fields: Vec<PyField>,
-    geometry: Option<GeometryColumn>,
+    pub(crate) geometry: Option<GeometryColumn>,
     primary_key: Option<String>,
 }
 
@@ -147,7 +147,7 @@ impl PyLayer {
     }
 
     /// Runs `f` on the Rust handle, with the GIL released.
-    fn with<R: Send>(
+    pub(crate) fn with<R: Send>(
         &self,
         py: Python<'_>,
         f: impl FnOnce(Layer<'_>) -> geopackage::Result<R> + Send,

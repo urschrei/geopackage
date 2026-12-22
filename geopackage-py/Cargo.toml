@@ -72,12 +72,14 @@ allow_attributes_without_reason = "warn"
 # passes `--no-default-features` and links QGIS's SQLite (see
 # `scripts/host_sqlite.py` and `build.rs`).
 default = ["arrow", "bundled"]
-## `Layer.read_arrow`. The QGIS plugin has no use for it, and its build omits
-## it. The method is in a `#[pymethods]` block of its own, which
-## `multiple-pymethods` permits.
+## `Layer.read_arrow`, and `write_arrow` on `Layer` and `GeoPackage`. The QGIS
+## plugin has no use for them, and its build omits them. The methods are in
+## `#[pymethods]` blocks of their own, which `multiple-pymethods` permits.
 arrow = [
     "dep:arrow-array",
     "dep:arrow-schema",
+    "dep:pyo3-arrow",
+    "dep:serde_json",
     "geopackage/arrow",
     "pyo3/multiple-pymethods",
 ]
@@ -91,3 +93,7 @@ arrow-schema = { workspace = true, features = ["ffi"], optional = true }
 # abi3 from 3.9: one wheel per platform serves every CPython that QGIS 3.28
 # and later ship.
 pyo3 = { version = "0.30", features = ["abi3-py39"] }
+# Imports Arrow data from Python. Without its default feature, which requires
+# the buffer protocol and so an abi3 floor of 3.11.
+pyo3-arrow = { version = "0.21", default-features = false, optional = true }
+serde_json = { workspace = true, optional = true }

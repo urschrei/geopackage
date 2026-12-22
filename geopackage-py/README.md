@@ -30,6 +30,28 @@ Geometry crosses the boundary as ISO WKB, so `shapely.from_wkb`,
 `features()` call streams from its own read-only connection on a background
 thread, in chunks, with the GIL released while it waits.
 
+## Data frames
+
+`Layer.read_arrow` and `GeoPackage.write_arrow` exchange whole layers as
+[Arrow](https://arrow.apache.org/docs/format/CDataInterface/PyCapsuleInterface.html)
+streams, with the CRS. With GeoPandas and PyArrow installed:
+
+```python
+import geopandas
+from pygpkg import GeoPackage
+
+with GeoPackage("roads.gpkg", read_only=True, lenient=True) as gpkg:
+    roads = geopandas.GeoDataFrame.from_arrow(gpkg.layer("roads").read_arrow())
+
+with GeoPackage.create("copy.gpkg") as gpkg:
+    gpkg.write_arrow("roads", roads.to_arrow(), geometry_type="LINESTRING")
+```
+
+`lenient=True` reads `DATETIME` text that has no fractional seconds, which
+GDAL writes. `read_arrow` takes the same `bbox`, `where` and `columns` as
+`features`. `Layer.write_arrow` appends to a layer. Each write is one
+transaction.
+
 ## Building and testing
 
 ```sh
@@ -59,8 +81,10 @@ SQLite library.
 The QGIS plugin's build links QGIS's SQLite instead, which QGIS, GDAL and
 QGIS's Python share: `--no-default-features --auditwheel skip`, with the
 settings that `scripts/host_sqlite.py` prints on macOS.
+`--no-default-features` also omits `read_arrow` and `write_arrow` (the
+`arrow` feature), which the plugin does not use.
 
 ## Not yet bound
 
-Arrow streams (`__arrow_c_stream__`), tile pyramid writes, metadata and
-related tables, and schema changes, which the crate doesn't have yet.
+Tile pyramid writes, metadata and related tables, and schema changes, which
+the crate doesn't have yet.
