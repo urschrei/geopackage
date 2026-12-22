@@ -18,7 +18,7 @@ use geopackage::arrow::ArrowReadOptions;
 use pyo3::prelude::*;
 use pyo3::types::PyCapsule;
 
-use crate::features::LayerQuery;
+use crate::features::{LayerQuery, stopped_early};
 use crate::layer::{BboxTuple, PyLayer};
 use crate::{GeoPackageError, IntoPyResult, PyGpkgResult};
 
@@ -62,10 +62,6 @@ fn read(
     }
     drop(tx.send(Message::End));
     Ok(())
-}
-
-fn stopped_early() -> String {
-    "the reader stopped before the end of the layer".to_owned()
 }
 
 /// The consumer's end of a read.
