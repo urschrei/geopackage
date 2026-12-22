@@ -21,6 +21,11 @@ While the version is below 1.0 the API may change in any release.
   of earlier versions, which can be one step further out. Queries return the
   same rows, and `Layer::audit_spatial_index` accepts both.
 
+### Added
+
+- `Layer::write_all_wkb` writes rows whose geometry is ISO WKB, with the
+  batching and the bulk index build of `Layer::write_all`.
+
 ### Fixed
 
 - `Layer::arrow_schema` and the Arrow reads describe an SRS that is not an

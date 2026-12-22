@@ -7,7 +7,7 @@ use crate::bulk::{self, BulkIndexOptions};
 use crate::index::drop_all_rtree_triggers;
 use crate::{Error, Layer, Result};
 
-use super::row::{NewFeature, WritableRow};
+use super::row::{NewFeature, WkbRow, WritableRow};
 
 /// How large a `write_all` must be, relative to the rows already in a spatial
 /// index, before the bulk path rebuilds that index instead of adding its
@@ -48,6 +48,42 @@ impl<'a> Layer<'a> {
         I: IntoIterator<Item = NewFeature<G>>,
     {
         self.write_all_with(features, batch_size, BulkIndexOptions::default())
+    }
+
+    /// Like [`Self::write_all`], for rows whose geometry is ISO WKB.
+    ///
+    /// The WKB is stored as given, after a GPB header.
+    ///
+    /// # Errors
+    ///
+    /// As [`FeatureWriter::insert_wkb`](crate::FeatureWriter::insert_wkb).
+    ///
+    /// ```
+    /// # use geopackage::core::types::GeometryType;
+    /// # use geopackage::{GeoPackage, GeometrySpec, NewFeature, TableSchemaBuilder};
+    /// # let dir = tempfile::tempdir()?;
+    /// # let gpkg = GeoPackage::create(dir.path().join("t.gpkg"))?;
+    /// let layer = gpkg.create_layer(
+    ///     &TableSchemaBuilder::new("places").geometry(GeometrySpec::new(GeometryType::Point, 4326)),
+    /// )?;
+    /// let mut wkb = vec![1, 1, 0, 0, 0]; // little-endian POINT
+    /// wkb.extend((-6.26_f64).to_le_bytes());
+    /// wkb.extend(53.35_f64.to_le_bytes());
+    /// let fids = layer.write_all_wkb([NewFeature::new(wkb, vec![])], 0)?;
+    /// assert_eq!(fids, [1]);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn write_all_wkb<W, I>(&self, features: I, batch_size: usize) -> Result<Vec<i64>>
+    where
+        W: AsRef<[u8]>,
+        I: IntoIterator<Item = NewFeature<W>>,
+    {
+        self.write_all_impl(
+            features.into_iter().map(WkbRow),
+            batch_size,
+            BulkIndexOptions::default(),
+            bulk::no_fault,
+        )
     }
 
     /// Like [`Self::write_all`], with an explicit [`BulkIndexOptions`] that
