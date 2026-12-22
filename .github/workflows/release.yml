@@ -8,7 +8,8 @@ name: release
 # A release that already exists gets its archives through a manual run with
 # its tag. A pull request that changes this file builds and packages every
 # target, and uploads nothing. A QGIS plugin release (a `qgis-plugin-v` tag)
-# has no CLI build: qgis-plugin.yml makes its assets.
+# and a Python package release (`python-v`) have no CLI build: qgis-plugin.yml
+# and python.yml make their files.
 
 on:
   release:
@@ -31,7 +32,9 @@ env:
 
 jobs:
   cli:
-    if: ${{ !startsWith(github.event.release.tag_name || inputs.tag || '', 'qgis-plugin-v') }}
+    if: >-
+      ${{ !startsWith(github.event.release.tag_name || inputs.tag || '', 'qgis-plugin-v') &&
+      !startsWith(github.event.release.tag_name || inputs.tag || '', 'python-v') }}
     strategy:
       fail-fast: false
       matrix:
