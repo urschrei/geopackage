@@ -82,6 +82,14 @@ pub(crate) struct Row {
 enum Message {
     Rows(Vec<Row>),
     Error(String),
+    /// The read is complete. A channel that closes without this message
+    /// belongs to a reader that stopped early.
+    End,
+}
+
+/// The error text for a reader that stopped early.
+pub(crate) fn stopped_early() -> String {
+    "the reader stopped before the end of the layer".to_owned()
 }
 
 /// Builds the Python tuple for one row.
@@ -201,6 +209,7 @@ fn read(query: &LayerQuery, chunk_size: usize, tx: &SyncSender<Message>) -> geop
     if !chunk.is_empty() && tx.send(Message::Rows(chunk)).is_err() {
         return Ok(());
     }
+    drop(tx.send(Message::End));
     Ok(())
 }
 
@@ -246,10 +255,11 @@ impl PyFeatureIterator {
                 .rx
                 .lock()
                 .map_err(|_poisoned| GeoPackageError::new_err("the reader's lock is poisoned"))?;
-            Ok(match guard.as_ref() {
-                Some(rx) => rx.recv().ok(),
-                None => None,
-            })
+            // `None` when the read is over, or `close` ended it.
+            Ok(guard.as_ref().map(|rx| {
+                rx.recv()
+                    .unwrap_or_else(|_closed| Message::Error(stopped_early()))
+            }))
         })?;
         match message {
             Some(Message::Rows(rows)) => Ok(Some(rows)),
@@ -257,10 +267,11 @@ impl PyFeatureIterator {
                 self.finish();
                 Err(GeoPackageError::new_err(text))
             }
-            None => {
+            Some(Message::End) => {
                 self.finish();
                 Ok(None)
             }
+            None => Ok(None),
         }
     }
 

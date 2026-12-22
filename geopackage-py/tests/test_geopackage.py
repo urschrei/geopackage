@@ -412,3 +412,29 @@ def test_threads_can_share_a_handle(points):
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
         counts = list(pool.map(lambda _: layer.count(), range(20)))
     assert counts == [100] * 20
+
+
+def test_a_finished_or_closed_read_stays_finished(points):
+    layer = points.layer("pts")
+    rows = layer.features(chunk_size=30)
+    assert len(list(rows)) == 100
+    assert (list(rows), rows.next_chunk()) == ([], [])
+
+    rows = layer.features(chunk_size=30)
+    next(rows)
+    rows.close()
+    assert (list(rows), rows.next_chunk()) == ([], [])
+
+
+def test_an_error_part_way_through_a_read_is_raised_once(path):
+    with g.GeoPackage.create(path) as gpkg:
+        table = gpkg.create_layer("log", columns=[("at", "DATETIME")])
+        table.insert((None, None, [None]) for _ in range(100))
+    with sqlite3.connect(path) as db:
+        db.execute("UPDATE log SET at = 'not a date' WHERE fid = 95")
+    with g.GeoPackage(path, read_only=True) as gpkg:
+        rows = gpkg.attributes("log").features(chunk_size=10)
+        assert len([next(rows) for _ in range(90)]) == 90
+        with pytest.raises(g.GeoPackageError, match="not a date"):
+            next(rows)
+        assert list(rows) == []

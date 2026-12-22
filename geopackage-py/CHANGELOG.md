@@ -16,3 +16,9 @@ for the QGIS plugin, as `geopackage_rs`.
 - `Layer.read_arrow` reads a layer as an Arrow stream, and
   `GeoPackage.write_arrow` and `Layer.write_arrow` write Arrow data, for
   GeoPandas, PyArrow and other libraries with the Arrow PyCapsule interface.
+
+### Fixed
+
+- `Layer.features` raises `GeoPackageError` if its reader thread stops before
+  the last row. The iteration ended without an error, as if the layer had no
+  more rows.
