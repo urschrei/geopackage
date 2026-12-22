@@ -2,9 +2,8 @@
 
 Python bindings for the [`geopackage`](https://crates.io/crates/geopackage)
 Rust crate: read, write, validate and repair OGC GeoPackage files. The
-bindings are one abi3 wheel per platform for CPython 3.9 and later, with
-SQLite vendored inside. This is the native half of the
-[QGIS plugin](https://github.com/urschrei/geopackage/tree/main/qgis-plugin).
+[QGIS plugin](https://github.com/urschrei/geopackage/tree/main/qgis-plugin)
+uses the same bindings.
 
 The same caveat applies as for the crate: this is a research preview, so
 don't use it on data you can't lose.
