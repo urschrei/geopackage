@@ -33,6 +33,15 @@ thread, in chunks, with the GIL released while it waits.
 ## Building and testing
 
 ```sh
+uv venv
+uv pip install maturin pytest
+uv run --no-project maturin develop --uv -m geopackage-py/Cargo.toml
+uv run --no-project pytest geopackage-py/tests
+```
+
+With pip, in an active virtual environment:
+
+```sh
 pip install maturin pytest
 maturin develop -m geopackage-py/Cargo.toml
 pytest geopackage-py/tests
