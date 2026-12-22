@@ -72,9 +72,13 @@ def run(command, **kwargs):
 def install_module(tag):
     """Builds `pygpkg` and replaces the copy in `ext-libs/<tag>`."""
     command = ["uvx", "maturin", "build", "--release", "-m", "geopackage-py/Cargo.toml"]
+    # The plugin has no use for the module's Arrow support.
+    command += ["--no-default-features"]
     if not sys.platform.startswith("win"):
         # The host's SQLite, which the wheel must not carry a copy of.
-        command += ["--no-default-features", "--auditwheel", "skip"]
+        command += ["--auditwheel", "skip"]
+    else:
+        command += ["--features", "bundled"]
     env = dict(
         os.environ, CARGO_TARGET_DIR=str(MODULE_TARGET), **host_sqlite.settings()
     )

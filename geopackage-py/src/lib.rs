@@ -1,11 +1,12 @@
 //! Python bindings for the `geopackage` crate.
 //!
 //! The native module is `pygpkg._pygpkg`; the `pygpkg`
-//! package in `python/` re-exports it with type stubs. The surface is
-//! deliberately the one a QGIS plugin needs: open and create, layer schemas,
-//! streaming feature reads, batched writes, validation, spatial index
-//! maintenance, the extension catalogue, SRS definitions and tiled gridded
-//! coverages with sample decoding.
+//! package in `python/` re-exports it with type stubs. It covers what a QGIS
+//! plugin needs (open and create, layer schemas, streaming feature reads,
+//! batched writes, validation, spatial index maintenance, the extension
+//! catalogue, SRS definitions and tiled gridded coverages with sample
+//! decoding) and, for data frame libraries, Arrow streams. The `arrow` feature,
+//! which the plugin's build omits, adds the streams.
 //!
 //! # Handles and lifetimes
 //!
@@ -18,11 +19,13 @@
 //!
 //! Feature reads are the exception, because a Python iterator outlives any
 //! one call. Each read runs on its own thread with its own read-only
-//! connection, as `gpkg copy` does, and hands rows over in chunks; see
-//! the `features` module.
+//! connection, as `gpkg copy` does, and sends rows in chunks; see the
+//! `features` module, and `arrow` for the same with record batches.
 
 use pyo3::prelude::*;
 
+#[cfg(feature = "arrow")]
+mod arrow;
 mod convert;
 mod coverage;
 mod features;
@@ -67,6 +70,8 @@ fn _pygpkg(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<layer::PyField>()?;
     m.add_class::<layer::PyGeometryColumn>()?;
     m.add_class::<features::PyFeatureIterator>()?;
+    #[cfg(feature = "arrow")]
+    m.add_class::<arrow::PyArrowStream>()?;
     m.add_class::<coverage::PyCoverage>()?;
     m.add_class::<coverage::PyTileMatrix>()?;
     Ok(())

@@ -79,7 +79,8 @@ jobs:
       - if: ${{ !matrix.untested }}
         shell: bash
         run: |
-          python -m pip install pytest dist/*.whl
+          python -m pip install pytest pyarrow geopandas pyogrio dist/*.whl
+          python -c "from pygpkg import ArrowStream"
           python -m pytest geopackage-py/tests
       - uses: actions/upload-artifact@v7
         with:
@@ -101,7 +102,8 @@ jobs:
           args: -m geopackage-py/Cargo.toml -o dist
       # A build from the source distribution alone, as pip makes it.
       - run: |
-          python -m pip install pytest dist/*.tar.gz
+          python -m pip install pytest pyarrow geopandas pyogrio dist/*.tar.gz
+          python -c "from pygpkg import ArrowStream"
           python -m pytest geopackage-py/tests
       - uses: actions/upload-artifact@v7
         with:

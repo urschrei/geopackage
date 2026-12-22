@@ -31,6 +31,9 @@ crate-type = ["cdylib"]
 # through. The clippy table mirrors the workspace's.
 [lints.rust]
 unsafe_code = "deny"
+# `inventory`, behind `pyo3/multiple-pymethods`, tests for this `target_os` in
+# its macros. Rust 1.95 does not know the value, and warns.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("qnx"))'] }
 
 [lints.clippy]
 string_slice = "warn"
@@ -68,12 +71,23 @@ allow_attributes_without_reason = "warn"
 # and the two do not see each other's locks. So the QGIS plugin's build
 # passes `--no-default-features` and links QGIS's SQLite (see
 # `scripts/host_sqlite.py` and `build.rs`).
-default = ["bundled"]
+default = ["arrow", "bundled"]
+## `Layer.read_arrow`. The QGIS plugin has no use for it, and its build omits
+## it. The method is in a `#[pymethods]` block of its own, which
+## `multiple-pymethods` permits.
+arrow = [
+    "dep:arrow-array",
+    "dep:arrow-schema",
+    "geopackage/arrow",
+    "pyo3/multiple-pymethods",
+]
 ## Forward `geopackage`'s `bundled` feature.
 bundled = ["geopackage/bundled"]
 
 [dependencies]
 geopackage = { workspace = true, features = ["coverage-samples"] }
+arrow-array = { workspace = true, features = ["ffi"], optional = true }
+arrow-schema = { workspace = true, features = ["ffi"], optional = true }
 # abi3 from 3.9: one wheel per platform serves every CPython that QGIS 3.28
 # and later ship.
 pyo3 = { version = "0.30", features = ["abi3-py39"] }

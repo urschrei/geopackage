@@ -40,3 +40,11 @@ __all__ = [
     "TileMatrix",
     "__version__",
 ]
+
+# The QGIS plugin's build of the native module has no Arrow support.
+try:
+    from ._pygpkg import ArrowStream  # noqa: F401
+except ImportError:
+    pass
+else:
+    __all__ += ["ArrowStream"]

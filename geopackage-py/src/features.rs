@@ -17,7 +17,7 @@ use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 
 use geopackage::core::gpb;
-use geopackage::{BoundingBox, ConversionOptions, GeoPackage, Value, ValueRef};
+use geopackage::{BoundingBox, ConversionOptions, GeoPackage, Layer, Value, ValueRef};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyList, PyTuple};
 
@@ -27,8 +27,9 @@ use crate::{GeoPackageError, PyGpkgResult};
 /// Chunks that can wait in the channel before the reader blocks.
 const CHANNEL_DEPTH: usize = 4;
 
-/// What a read selects, owned so that it can move to the reader thread.
-pub(crate) struct FeatureQuery {
+/// What a read selects from a layer, owned so that it can move to the reader
+/// thread.
+pub(crate) struct LayerQuery {
     pub(crate) path: PathBuf,
     pub(crate) table: String,
     pub(crate) attributes: bool,
@@ -38,8 +39,37 @@ pub(crate) struct FeatureQuery {
     pub(crate) columns: Option<Vec<String>>,
     pub(crate) geometry: bool,
     pub(crate) geometry_column: Option<String>,
-    pub(crate) chunk_size: usize,
     pub(crate) conversion: ConversionOptions,
+}
+
+impl LayerQuery {
+    /// Opens the layer, with the query's projection and conversion.
+    pub(crate) fn layer<'g>(&self, gpkg: &'g GeoPackage) -> geopackage::Result<Layer<'g>> {
+        let layer = if self.attributes {
+            gpkg.attributes(&self.table)?
+        } else {
+            gpkg.layer(&self.table)?
+        }
+        .with_conversion_options(self.conversion);
+        match &self.columns {
+            Some(names) => {
+                let mut names: Vec<&str> = names.iter().map(String::as_str).collect();
+                if self.geometry
+                    && let Some(geom) = &self.geometry_column
+                {
+                    names.push(geom);
+                }
+                layer.with_columns(&names)
+            }
+            None if !self.geometry => Ok(layer.without_geometry()),
+            None => Ok(layer),
+        }
+    }
+
+    /// The values bound to the clause's `?1` to `?N`.
+    pub(crate) fn params(&self) -> Vec<ValueRef<'_>> {
+        self.params.iter().map(ValueRef::from).collect()
+    }
 }
 
 /// One row, owned.
@@ -90,33 +120,15 @@ fn row_tuple_with<'py>(
     )
 }
 
-/// Runs the read, sending chunks to `tx`. Returns early, without error, when
-/// the receiver has gone.
-fn read(query: &FeatureQuery, tx: &SyncSender<Message>) -> geopackage::Result<()> {
+/// Runs the read, sending chunks of `chunk_size` rows to `tx`. Returns early,
+/// without error, when the receiver has gone.
+fn read(query: &LayerQuery, chunk_size: usize, tx: &SyncSender<Message>) -> geopackage::Result<()> {
     let gpkg = GeoPackage::open_read_only_lenient(&query.path)?;
-    let mut layer = if query.attributes {
-        gpkg.attributes(&query.table)?
-    } else {
-        gpkg.layer(&query.table)?
-    }
-    .with_conversion_options(query.conversion);
+    let layer = query.layer(&gpkg)?;
     let has_index = query.bbox.is_some() && layer.has_spatial_index()?;
     let pk = layer.primary_key_column().map(str::to_owned);
-    match &query.columns {
-        Some(names) => {
-            let mut names: Vec<&str> = names.iter().map(String::as_str).collect();
-            if query.geometry
-                && let Some(geom) = &query.geometry_column
-            {
-                names.push(geom);
-            }
-            layer = layer.with_columns(&names)?;
-        }
-        None if !query.geometry => layer = layer.without_geometry(),
-        None => {}
-    }
 
-    let params: Vec<ValueRef<'_>> = query.params.iter().map(ValueRef::from).collect();
+    let params = query.params();
     let mut cursor = match (&query.bbox, &query.where_clause) {
         (None, None) => layer.cursor()?,
         (Some(bbox), None) => layer.cursor_in(*bbox)?,
@@ -163,7 +175,7 @@ fn read(query: &FeatureQuery, tx: &SyncSender<Message>) -> geopackage::Result<()
         }
     };
 
-    let mut chunk = Vec::with_capacity(query.chunk_size);
+    let mut chunk = Vec::with_capacity(chunk_size);
     for feature in cursor.features()?.by_ref() {
         let feature = feature?;
         let wkb = match feature.geometry_bytes() {
@@ -179,8 +191,8 @@ fn read(query: &FeatureQuery, tx: &SyncSender<Message>) -> geopackage::Result<()
             wkb,
             values: feature.values().map(|v| v.to_value()).collect(),
         });
-        if chunk.len() >= query.chunk_size {
-            let full = std::mem::replace(&mut chunk, Vec::with_capacity(query.chunk_size));
+        if chunk.len() >= chunk_size {
+            let full = std::mem::replace(&mut chunk, Vec::with_capacity(chunk_size));
             if tx.send(Message::Rows(full)).is_err() {
                 return Ok(());
             }
@@ -201,12 +213,16 @@ pub struct PyFeatureIterator {
 }
 
 impl PyFeatureIterator {
-    pub(crate) fn start(query: FeatureQuery, columns: Vec<String>) -> PyGpkgResult<Self> {
+    pub(crate) fn start(
+        query: LayerQuery,
+        chunk_size: usize,
+        columns: Vec<String>,
+    ) -> PyGpkgResult<Self> {
         let (tx, rx) = sync_channel(CHANNEL_DEPTH);
         let spawned = std::thread::Builder::new()
             .name(format!("gpkg-read-{}", query.table))
             .spawn(move || {
-                if let Err(error) = read(&query, &tx) {
+                if let Err(error) = read(&query, chunk_size, &tx) {
                     // The receiver may have gone; then nobody is waiting for
                     // the error either.
                     drop(tx.send(Message::Error(error.to_string())));

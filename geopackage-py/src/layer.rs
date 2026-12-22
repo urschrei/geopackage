@@ -11,7 +11,7 @@ use pyo3::types::{PyDict, PyTuple};
 
 use crate::PyGpkgResult;
 use crate::convert::{py_to_value, py_to_values};
-use crate::features::{FeatureQuery, PyFeatureIterator};
+use crate::features::{LayerQuery, PyFeatureIterator};
 use crate::gpkg::{PyExtension, PyGeoPackage, lookup_error, zm_name};
 
 /// A value column: every column except the primary key and the geometry.
@@ -157,6 +157,51 @@ impl PyLayer {
         self.gpkg
             .get()
             .with(py, |g| f(open_layer(g, name, attributes, conversion)?))
+    }
+}
+
+/// A bounding box as Python gives it: ``(min_x, min_y, max_x, max_y)``.
+pub(crate) type BboxTuple = (f64, f64, f64, f64);
+
+impl PyLayer {
+    /// Checks the arguments that `features` and `read_arrow` share, and
+    /// collects them for the reader thread.
+    pub(crate) fn query(
+        &self,
+        bbox: Option<BboxTuple>,
+        where_clause: Option<String>,
+        params: Option<Bound<'_, PyAny>>,
+        columns: Option<Vec<String>>,
+        geometry: bool,
+    ) -> PyGpkgResult<LayerQuery> {
+        if bbox.is_some() && self.geometry.is_none() {
+            return Err(PyValueError::new_err(format!(
+                "{} has no geometry column to filter by",
+                self.name
+            )));
+        }
+        if let Some(missing) = columns
+            .iter()
+            .flatten()
+            .find(|name| !self.fields.iter().any(|f| &f.name == *name))
+        {
+            return Err(crate::gpkg::no_such("column", missing));
+        }
+        Ok(LayerQuery {
+            path: self.gpkg.get().path().clone(),
+            table: self.name.clone(),
+            attributes: self.attributes,
+            bbox: bbox.map(|(a, b, c, d)| BoundingBox::new(a, b, c, d)),
+            where_clause,
+            params: params
+                .map(|p| py_to_values(&p))
+                .transpose()?
+                .unwrap_or_default(),
+            columns,
+            geometry: geometry && self.geometry.is_some(),
+            geometry_column: self.geometry.as_ref().map(|g| g.column_name.clone()),
+            conversion: self.gpkg.get().conversion_options(),
+        })
     }
 }
 
@@ -387,45 +432,14 @@ impl PyLayer {
         geometry: bool,
         chunk_size: usize,
     ) -> PyGpkgResult<PyFeatureIterator> {
-        if bbox.is_some() && self.geometry.is_none() {
-            return Err(PyValueError::new_err(format!(
-                "{} has no geometry column to filter by",
-                self.name
-            )));
-        }
-        let params = match params {
-            Some(p) => py_to_values(&p)?,
-            None => Vec::new(),
-        };
-        let selected: Vec<String> = match &columns {
-            Some(names) => {
-                for name in names {
-                    if !self.fields.iter().any(|f| &f.name == name) {
-                        return Err(crate::gpkg::no_such("column", name));
-                    }
-                }
-                self.fields
-                    .iter()
-                    .filter(|f| names.contains(&f.name))
-                    .map(|f| f.name.clone())
-                    .collect()
-            }
-            None => self.field_names(),
-        };
-        let query = FeatureQuery {
-            path: self.gpkg.get().path().clone(),
-            table: self.name.clone(),
-            attributes: self.attributes,
-            bbox: bbox.map(|(a, b, c, d)| BoundingBox::new(a, b, c, d)),
-            where_clause: r#where,
-            params,
-            columns,
-            geometry: geometry && self.geometry.is_some(),
-            geometry_column: self.geometry.as_ref().map(|g| g.column_name.clone()),
-            chunk_size: chunk_size.max(1),
-            conversion: self.gpkg.get().conversion_options(),
-        };
-        PyFeatureIterator::start(query, selected)
+        let query = self.query(bbox, r#where, params, columns, geometry)?;
+        let selected = self
+            .fields
+            .iter()
+            .filter(|f| query.columns.as_ref().is_none_or(|c| c.contains(&f.name)))
+            .map(|f| f.name.clone())
+            .collect();
+        PyFeatureIterator::start(query, chunk_size.max(1), selected)
     }
 
     /// The row with feature id `fid`, as a ``(fid, wkb, values)`` tuple, or
