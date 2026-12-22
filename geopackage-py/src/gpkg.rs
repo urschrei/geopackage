@@ -14,7 +14,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyTuple};
 
 use crate::coverage::PyCoverage;
-use crate::layer::PyLayer;
+use crate::layer::{LayerKind, PyLayer};
 use crate::{GeoPackageError, IntoPyResult, PyGpkgResult, to_py};
 
 /// An open GeoPackage file.
@@ -292,12 +292,12 @@ impl PyGeoPackage {
 
     /// The feature layer `name`.
     fn layer(slf: &Bound<'_, Self>, name: &str) -> PyGpkgResult<PyLayer> {
-        PyLayer::resolve(slf, name, false)
+        PyLayer::resolve(slf, name, LayerKind::Features)
     }
 
     /// The attribute table `name`, as a `Layer` with no geometry column.
     fn attributes(slf: &Bound<'_, Self>, name: &str) -> PyGpkgResult<PyLayer> {
-        PyLayer::resolve(slf, name, true)
+        PyLayer::resolve(slf, name, LayerKind::Attributes)
     }
 
     /// Every feature layer.
@@ -305,7 +305,7 @@ impl PyGeoPackage {
         let names = slf.get().layer_names(slf.py())?;
         names
             .iter()
-            .map(|name| PyLayer::resolve(slf, name, false))
+            .map(|name| PyLayer::resolve(slf, name, LayerKind::Features))
             .collect()
     }
 
@@ -347,7 +347,10 @@ impl PyGeoPackage {
         for column in &columns {
             builder = builder.column(column_spec(column)?);
         }
-        let is_attributes = geometry_type.is_none();
+        let kind = match geometry_type {
+            Some(_) => LayerKind::Features,
+            None => LayerKind::Attributes,
+        };
         if let Some(geometry_type) = geometry_type {
             let mut spec = GeometrySpec::new(parse_geometry_type(geometry_type)?, srs_id);
             if let Some(column) = geometry_column {
@@ -361,14 +364,11 @@ impl PyGeoPackage {
             }
             builder = builder.geometry(spec).spatial_index(spatial_index);
         }
-        slf.get().with(slf.py(), |g| {
-            if is_attributes {
-                g.create_attributes_table(&builder).map(drop)
-            } else {
-                g.create_layer(&builder).map(drop)
-            }
+        slf.get().with(slf.py(), |g| match kind {
+            LayerKind::Features => g.create_layer(&builder).map(drop),
+            LayerKind::Attributes => g.create_attributes_table(&builder).map(drop),
         })?;
-        PyLayer::resolve(slf, &name, is_attributes)
+        PyLayer::resolve(slf, &name, kind)
     }
 
     /// Adds the EPSG registry's definition of `code`. Returns ``False`` if
