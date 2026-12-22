@@ -9,7 +9,6 @@
 //! that it is being written to: `PyGeoPackage` reports that as an error.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use arrow_array::cast::AsArray;
 use arrow_array::{Array, RecordBatch, RecordBatchReader};
@@ -31,8 +30,8 @@ const EXTENSION_METADATA: &str = "ARROW:extension:metadata";
 const GEOARROW_WKB: &str = "geoarrow.wkb";
 
 /// The CRS that a geometry field's metadata names.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum DataCrs {
+#[derive(PartialEq, Eq)]
+enum DataCrs {
     /// The metadata has no CRS.
     Missing,
     /// An EPSG code. OGC:CRS84 is EPSG:4326 here: they differ in axis order
@@ -44,15 +43,15 @@ pub(crate) enum DataCrs {
 
 /// The input to a write: its batches, and what its schema says about the
 /// geometry.
-pub(crate) struct Input {
+struct Input {
     reader: Box<dyn RecordBatchReader + Send>,
     /// The name of the `geoarrow.wkb` field, if there is one.
-    pub(crate) geometry: Option<String>,
-    pub(crate) crs: DataCrs,
+    geometry: Option<String>,
+    crs: DataCrs,
 }
 
 impl Input {
-    pub(crate) fn new(data: AnyRecordBatch) -> PyGpkgResult<Self> {
+    fn new(data: AnyRecordBatch) -> PyGpkgResult<Self> {
         let reader = data.into_reader()?;
         let schema = reader.schema();
         let mut geometry: Option<&Field> = None;
@@ -85,13 +84,13 @@ impl Input {
         })
     }
 
-    pub(crate) fn schema(&self) -> SchemaRef {
+    fn schema(&self) -> SchemaRef {
         self.reader.schema()
     }
 
     /// Gives the geometry field the name `column`, unless the data has a
     /// field of that name already.
-    pub(crate) fn name_geometry(self, column: &str) -> Self {
+    fn name_geometry(self, column: &str) -> Self {
         let schema = self.schema();
         let from = match &self.geometry {
             Some(name) if name != column && schema.field_with_name(column).is_err() => name.clone(),
@@ -117,22 +116,6 @@ impl Input {
             geometry: Some(column.to_owned()),
             crs: self.crs,
         }
-    }
-
-    /// The batches, with the dimensions of the geometries recorded in `seen`
-    /// as they pass.
-    pub(crate) fn batches(
-        self,
-        seen: Arc<Dimensions>,
-    ) -> impl Iterator<Item = Result<RecordBatch, ArrowError>> {
-        let geometry = self.geometry;
-        self.reader.inspect(move |batch| {
-            if let (Ok(batch), Some(name)) = (batch, &geometry)
-                && let Some(column) = batch.column_by_name(name)
-            {
-                seen.record(column);
-            }
-        })
     }
 }
 
@@ -160,17 +143,38 @@ impl RecordBatchReader for Renamed {
     }
 }
 
+/// The batches of a reader, with the dimensions of the geometries recorded as
+/// they pass.
+struct Measured<'a> {
+    reader: Box<dyn RecordBatchReader + Send>,
+    /// The name of the geometry column.
+    geometry: &'a str,
+    dimensions: &'a mut Dimensions,
+}
+
+impl Iterator for Measured<'_> {
+    type Item = Result<RecordBatch, ArrowError>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let batch = self.reader.next()?;
+        if let Ok(batch) = &batch
+            && let Some(column) = batch.column_by_name(self.geometry)
+        {
+            self.dimensions.record(column);
+        }
+        Some(batch)
+    }
+}
+
 /// Which Z and M dimensions the written geometries have.
-#[derive(Debug, Default)]
-pub(crate) struct Dimensions {
-    with_z: AtomicBool,
-    without_z: AtomicBool,
-    with_m: AtomicBool,
-    without_m: AtomicBool,
+#[derive(Default)]
+struct Dimensions {
+    z: Occurrence,
+    m: Occurrence,
 }
 
 impl Dimensions {
-    fn record(&self, column: &dyn Array) {
+    fn record(&mut self, column: &dyn Array) {
         match column.data_type() {
             DataType::Binary => {
                 for wkb in column.as_binary::<i32>().iter().flatten() {
@@ -189,7 +193,7 @@ impl Dimensions {
 
     /// Reads the type code of ISO WKB, whose thousands digit is 1 for Z, 2
     /// for M and 3 for both. The write itself rejects malformed WKB.
-    fn record_wkb(&self, wkb: &[u8]) {
+    fn record_wkb(&mut self, wkb: &[u8]) {
         let Some((&order, rest)) = wkb.split_first() else {
             return;
         };
@@ -201,35 +205,40 @@ impl Dimensions {
         } else {
             u32::from_le_bytes(*code)
         };
-        let dimensions = code / 1000;
-        let set = |flag: &AtomicBool| flag.store(true, Ordering::Relaxed);
-        set(if matches!(dimensions, 1 | 3) {
-            &self.with_z
+        let (has_z, has_m) = match code / 1000 {
+            1 => (true, false),
+            2 => (false, true),
+            3 => (true, true),
+            _ => (false, false),
+        };
+        self.z.record(has_z);
+        self.m.record(has_m);
+    }
+}
+
+/// Whether geometries with a dimension, and geometries without it, occur.
+#[derive(Default)]
+struct Occurrence {
+    with: bool,
+    without: bool,
+}
+
+impl Occurrence {
+    fn record(&mut self, has_dimension: bool) {
+        if has_dimension {
+            self.with = true;
         } else {
-            &self.without_z
-        });
-        set(if matches!(dimensions, 2 | 3) {
-            &self.with_m
-        } else {
-            &self.without_m
-        });
+            self.without = true;
+        }
     }
 
-    /// The `z` and `m` codes of `gpkg_geometry_columns`: 0 where no geometry
-    /// has the dimension, 1 where all do, and 2 where some do.
-    pub(crate) fn codes(&self) -> (i32, i32) {
-        let code = |with: &AtomicBool, without: &AtomicBool| match (
-            with.load(Ordering::Relaxed),
-            without.load(Ordering::Relaxed),
-        ) {
-            (false, _) => 0,
-            (true, false) => 1,
-            (true, true) => 2,
-        };
-        (
-            code(&self.with_z, &self.without_z),
-            code(&self.with_m, &self.without_m),
-        )
+    /// The narrowest flag that permits all the geometries.
+    fn flag(&self) -> ZmFlag {
+        match (self.with, self.without) {
+            (false, _) => ZmFlag::Prohibited,
+            (true, false) => ZmFlag::Mandatory,
+            (true, true) => ZmFlag::Optional,
+        }
     }
 }
 
@@ -349,31 +358,41 @@ impl PyGeoPackage {
                 if let Some(key) = primary_key {
                     builder = builder.primary_key(key);
                 }
-                builder = builder.from_arrow_schema(&input.schema())?;
-                let Some(column) = input.geometry.clone() else {
+                let Input {
+                    reader,
+                    geometry,
+                    crs,
+                } = input;
+                builder = builder.from_arrow_schema(&reader.schema())?;
+                let Some(column) = geometry else {
                     let layer = g.create_attributes_table(&builder)?;
-                    layer.write_arrow(input.batches(Arc::default()), 0)?;
+                    layer.write_arrow(reader, 0)?;
                     return Ok(Ok(()));
                 };
-                let srs_id = match (srs_id, &input.crs) {
+                let srs_id = match (srs_id, crs) {
                     (Some(id), _) => id,
-                    (None, DataCrs::Epsg(code)) => epsg_srs_id(g, *code)?,
+                    (None, DataCrs::Epsg(code)) => epsg_srs_id(g, code)?,
                     (None, DataCrs::Missing | DataCrs::Other) => 0,
                 };
                 // The flags are not known until the rows are written.
                 builder = builder.geometry(
                     GeometrySpec::new(geometry_type, srs_id)
-                        .column_name(column)
+                        .column_name(column.clone())
                         .z(ZmFlag::Optional)
                         .m(ZmFlag::Optional),
                 );
                 let layer = g.create_layer(&builder)?;
-                let dimensions = Arc::new(Dimensions::default());
-                layer.write_arrow(input.batches(Arc::clone(&dimensions)), 0)?;
-                let (z, m) = dimensions.codes();
+                let mut dimensions = Dimensions::default();
+                let batches = Measured {
+                    reader,
+                    geometry: &column,
+                    dimensions: &mut dimensions,
+                };
+                layer.write_arrow(batches, 0)?;
+                let Dimensions { z, m } = dimensions;
                 g.connection().execute(
                     "UPDATE gpkg_geometry_columns SET z = ?1, m = ?2 WHERE table_name = ?3",
-                    (z, m, &table),
+                    (z.flag().code(), m.flag().code(), &table),
                 )?;
                 Ok(Ok(()))
             })
@@ -412,9 +431,7 @@ impl PyLayer {
             input = input.name_geometry(&geometry.column_name);
         }
         self.with_gpkg(py, move |g, layer| {
-            in_transaction(g, || {
-                layer.write_arrow(input.batches(Arc::default()), 0).map(Ok)
-            })
+            in_transaction(g, || layer.write_arrow(input.reader, 0).map(Ok))
         })?
     }
 }
