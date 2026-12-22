@@ -1,0 +1,124 @@
+name: python
+
+# Builds the Python package's wheels and source distribution, tests them, and
+# publishes them to PyPI. The package has releases of its own, tagged
+# `python-vX.Y.Z`, separate from the crates' `vX.Y.Z` and the QGIS plugin's
+# `qgis-plugin-vX.Y.Z`. Triggered on a published release with such a tag. A
+# pull request that changes this file or the package's metadata, or a manual
+# run, builds and tests everything and publishes nothing.
+#
+# These wheels have their own SQLite. The QGIS plugin's module, which links
+# QGIS's, is built by qgis-plugin.yml.
+#
+# PyPI accepts the upload through trusted publishing, which identifies this
+# repository, this file and the `pypi` environment. There is no token.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/python.yml"
+      - "geopackage-py/pyproject.toml"
+      - "geopackage-py/Cargo.toml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # The other jobs need this one, so a crate or plugin release skips them all.
+  tag:
+    if: ${{ github.event_name != 'release' || startsWith(github.event.release.tag_name, 'python-v') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - if: github.event_name == 'release'
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' geopackage-py/Cargo.toml)
+          if [ "$TAG" != "python-v$version" ]; then
+            echo "geopackage-py/Cargo.toml gives version $version, but the release tag is $TAG"
+            exit 1
+          fi
+
+  wheels:
+    needs: tag
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64
+          - os: ubuntu-24.04-arm
+            target: aarch64
+          - os: macos-latest
+            target: aarch64-apple-darwin
+          # Cross-compiled on an arm64 runner, so it is not tested here.
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            untested: true
+          - os: windows-latest
+            target: x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - uses: PyO3/maturin-action@v1
+        with:
+          target: ${{ matrix.target }}
+          manylinux: auto
+          args: --release -m geopackage-py/Cargo.toml -o dist
+      - if: ${{ !matrix.untested }}
+        shell: bash
+        run: |
+          python -m pip install pytest dist/*.whl
+          python -m pytest geopackage-py/tests
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-${{ matrix.target }}
+          path: dist/*.whl
+
+  sdist:
+    needs: tag
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: PyO3/maturin-action@v1
+        with:
+          command: sdist
+          args: -m geopackage-py/Cargo.toml -o dist
+      # A build from the source distribution alone, as pip makes it.
+      - run: |
+          python -m pip install pytest dist/*.tar.gz
+          python -m pytest geopackage-py/tests
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-sdist
+          path: dist/*.tar.gz
+
+  publish:
+    needs: [wheels, sdist]
+    if: ${{ github.event_name == 'release' }}
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+      - uses: pypa/gh-action-pypi-publish@release/v1
