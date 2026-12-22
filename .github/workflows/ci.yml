@@ -82,9 +82,11 @@ jobs:
           python-version: ${{ matrix.python }}
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: python -m pip install maturin pytest
+      - run: python -m pip install maturin pytest pyarrow geopandas pyogrio
       - run: maturin build -m geopackage-py/Cargo.toml -o dist
       - run: python -m pip install --no-index --find-links dist pygpkg
+      # The Arrow tests skip a module built without Arrow, so check for it.
+      - run: python -c "from pygpkg import ArrowStream"
       - run: python -m pytest geopackage-py/tests
 
   # The QGIS plugin, under headless QGIS from the distribution's packages
@@ -184,7 +186,7 @@ jobs:
       # its own SQLite.
       - run: |
           if [ "$RUNNER_OS" = Windows ]; then
-            maturin build -m geopackage-py/Cargo.toml -o dist
+            maturin build -m geopackage-py/Cargo.toml --no-default-features --features bundled -o dist
           else
             maturin build -m geopackage-py/Cargo.toml --no-default-features --auditwheel skip -o dist
           fi

@@ -76,6 +76,7 @@ jobs:
           # keeps its own SQLite.
           - os: windows-latest
             target: x64
+            args: --no-default-features --features bundled
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7

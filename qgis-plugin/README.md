@@ -70,7 +70,8 @@ writes from the newest release that has a plugin zip. A crate release
 ```sh
 # A Python that sees QGIS's bindings, with the native module built into it.
 # The module links QGIS's SQLite (on macOS, with the settings that
-# scripts/host_sqlite.py prints; on Windows, omit the two flags).
+# scripts/host_sqlite.py prints; on Windows, add `--features bundled`, and
+# omit `--auditwheel skip`).
 # `--python` names the Python that has QGIS's bindings.
 uv venv --system-site-packages --python /usr/bin/python3
 uv pip install maturin pytest

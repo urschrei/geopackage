@@ -63,6 +63,10 @@ class FeatureIterator(Iterator[Row]):
     def next_chunk(self) -> list[Row]: ...
     def close(self) -> None: ...
 
+class ArrowStream:
+    def __arrow_c_schema__(self) -> object: ...
+    def __arrow_c_stream__(self, requested_schema: object = None) -> object: ...
+
 class Layer:
     name: str
     kind: Literal["features", "attributes"]
@@ -93,6 +97,17 @@ class Layer:
         geometry: bool = True,
         chunk_size: int = 1000,
     ) -> FeatureIterator: ...
+    def read_arrow(
+        self,
+        bbox: Optional[Bounds] = None,
+        where: Optional[str] = None,
+        params: Optional[Sequence[Value]] = None,
+        columns: Optional[Sequence[str]] = None,
+        *,
+        geometry: bool = True,
+        batch_size: int = 65536,
+        threads: int = 0,
+    ) -> ArrowStream: ...
     def get(self, fid: int) -> Optional[Row]: ...
     def insert(
         self,
