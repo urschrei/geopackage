@@ -17,6 +17,11 @@ for the QGIS plugin, as `geopackage_rs`.
   `GeoPackage.write_arrow` and `Layer.write_arrow` write Arrow data, for
   GeoPandas, PyArrow and other libraries with the Arrow PyCapsule interface.
 
+- `Layer.insert`, `update_attributes`, `update_geometry` and query parameters
+  accept NumPy scalars, and `pandas.NA` and `NaT` as `NULL`.
+- `Layer.insert` and `Layer.update_geometry` accept extended WKB, which
+  Shapely writes by default for 3D geometries.
+
 ### Changed
 
 - `DATETIME` text in the common ISO 8601 forms, such as GDAL and GeoPandas

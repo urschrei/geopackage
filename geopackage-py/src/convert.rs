@@ -11,6 +11,9 @@
 //! | `Date` | `datetime.date` |
 //! | `DateTime` | `datetime.datetime`, aware when the stored text has an offset |
 //!
+//! Writes also accept NumPy scalars, as the Python values that they equal, and
+//! `pandas.NA`, `pandas.NaT` and NumPy's `NaT`, as `NULL`.
+//!
 //! The date types go through the `datetime` module rather than PyO3's
 //! `PyDate`, because the latter is outside the limited API that abi3 builds
 //! against.
@@ -114,6 +117,12 @@ pub(crate) fn py_to_value(object: &Bound<'_, PyAny>) -> PyGpkgResult<Value> {
         let bytes = object.py().get_type::<PyBytes>().call1((object,))?;
         return Ok(Value::Blob(bytes.cast::<PyBytes>()?.as_bytes().to_vec()));
     }
+    if is_pandas_missing(object)? {
+        return Ok(Value::Null);
+    }
+    if let Some(plain) = numpy_scalar_to_py(object)? {
+        return py_to_value(&plain);
+    }
     let types = DateTypes::new(object.py())?;
     // `datetime` before `date`: a `datetime` is a `date`.
     if object.is_instance(&types.datetime)? {
@@ -144,6 +153,58 @@ pub(crate) fn py_to_value(object: &Bound<'_, PyAny>) -> PyGpkgResult<Value> {
         "cannot store a {} in a GeoPackage column",
         object.get_type().name()?
     )))
+}
+
+/// The attribute `name` of `module`, if the process has imported the module.
+/// An object of the module's own types cannot exist otherwise.
+fn imported<'py>(py: Python<'py>, module: &str, name: &str) -> PyResult<Option<Bound<'py, PyAny>>> {
+    let modules = py.import("sys")?.getattr("modules")?;
+    let module = modules.call_method1("get", (module,))?;
+    if module.is_none() {
+        return Ok(None);
+    }
+    module.getattr_opt(name)
+}
+
+/// Whether `object` is `pandas.NA` or `pandas.NaT`. `NaT` is an instance of
+/// `datetime`, but has no date.
+fn is_pandas_missing(object: &Bound<'_, PyAny>) -> PyResult<bool> {
+    for name in ["NA", "NaT"] {
+        if imported(object.py(), "pandas", name)?.is_some_and(|missing| object.is(&missing)) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Converts a NumPy scalar to the Python object it equals. `None` for any
+/// other object.
+fn numpy_scalar_to_py<'py>(object: &Bound<'py, PyAny>) -> PyResult<Option<Bound<'py, PyAny>>> {
+    let py = object.py();
+    let Some(generic) = imported(py, "numpy", "generic")? else {
+        return Ok(None);
+    };
+    if !object.is_instance(&generic)? {
+        return Ok(None);
+    }
+    // `item` returns an `int` for a `datetime64` in nanoseconds, which is
+    // what pandas has. A `datetime` has microseconds.
+    let kind: String = object.getattr("dtype")?.getattr("kind")?.extract()?;
+    let plain = if kind == "M"
+        && object
+            .getattr("dtype")?
+            .getattr("str")?
+            .extract::<String>()?
+            != "<M8[D]"
+    {
+        object
+            .call_method1("astype", ("datetime64[us]",))?
+            .call_method0("item")?
+    } else {
+        object.call_method0("item")?
+    };
+    // Some scalars, such as `longdouble`, are their own `item`.
+    Ok((!plain.is_instance(&generic)?).then_some(plain))
 }
 
 /// Converts a Python sequence of values.

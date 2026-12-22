@@ -11,6 +11,7 @@ use pyo3::types::{PyDict, PyTuple};
 
 use crate::PyGpkgResult;
 use crate::convert::{py_to_value, py_to_values};
+use crate::ewkb::{IsoWkb, to_iso};
 use crate::features::{LayerQuery, PyFeatureIterator};
 use crate::gpkg::{PyExtension, PyGeoPackage, conversion_options, lookup_error, zm_name};
 
@@ -164,6 +165,15 @@ impl PyLayer {
 pub(crate) type BboxTuple = (f64, f64, f64, f64);
 
 impl PyLayer {
+    fn srids(&self, py: Python<'_>) -> PyGpkgResult<Srids> {
+        let srs_id = self.geometry.as_ref().map_or(0, |g| g.srs_id);
+        let srs = self.gpkg.get().with(py, |g| g.srs(srs_id))?;
+        let epsg = srs
+            .filter(|srs| srs.organization.eq_ignore_ascii_case("EPSG"))
+            .map(|srs| srs.organization_coordsys_id);
+        Ok(Srids { srs_id, epsg })
+    }
+
     /// Checks the arguments that `features` and `read_arrow` share, and
     /// collects them for the reader thread.
     pub(crate) fn query(
@@ -212,21 +222,42 @@ struct NewRow {
     values: Vec<Value>,
 }
 
-fn new_row(row: &Bound<'_, PyAny>) -> PyGpkgResult<NewRow> {
+/// The SRIDs that extended WKB can have in a layer: 0, which is none, the
+/// layer's `srs_id`, and the EPSG code of its SRS.
+struct Srids {
+    srs_id: i32,
+    epsg: Option<i32>,
+}
+
+impl Srids {
+    /// Converts a geometry to ISO WKB. Fails for an SRID that is not the
+    /// layer's.
+    fn iso_wkb(&self, wkb: Vec<u8>) -> PyGpkgResult<Vec<u8>> {
+        let IsoWkb { wkb, srid } = to_iso(wkb);
+        let is = |id: i32| srid.is_some_and(|srid| i64::from(srid) == i64::from(id));
+        if srid.is_none() || is(0) || is(self.srs_id) || self.epsg.is_some_and(is) {
+            Ok(wkb)
+        } else {
+            Err(PyValueError::new_err(format!(
+                "the geometry's SRID is {}, and the layer's srs_id is {}",
+                srid.unwrap_or_default(),
+                self.srs_id
+            )))
+        }
+    }
+}
+
+fn new_row(row: &Bound<'_, PyAny>, srids: &Srids) -> PyGpkgResult<NewRow> {
     let tuple = row
         .cast::<PyTuple>()
         .map_err(|_not_tuple| PyValueError::new_err("a row is a (fid, wkb, values) tuple"))?;
     if tuple.len() != 3 {
         return Err(PyValueError::new_err("a row is a (fid, wkb, values) tuple"));
     }
-    let wkb = tuple.get_item(1)?;
+    let wkb: Option<Vec<u8>> = tuple.get_item(1)?.extract()?;
     Ok(NewRow {
         fid: tuple.get_item(0)?.extract()?,
-        wkb: if wkb.is_none() {
-            None
-        } else {
-            Some(wkb.extract::<Vec<u8>>()?)
-        },
+        wkb: wkb.map(|wkb| srids.iso_wkb(wkb)).transpose()?,
         values: py_to_values(&tuple.get_item(2)?)?,
     })
 }
@@ -485,8 +516,10 @@ impl PyLayer {
     /// Inserts rows, each a ``(fid, wkb, values)`` tuple, and returns their
     /// feature ids.
     ///
-    /// `fid` is ``None`` to let SQLite assign one. `wkb` is ISO WKB or
-    /// ``None``. `values` follow :attr:`fields`, all of them. Rows are
+    /// `fid` is ``None`` to let SQLite assign one. `wkb` is WKB or
+    /// ``None``. Extended WKB, which Shapely and PostGIS write, is converted to
+    /// ISO WKB; raises ``ValueError`` if its SRID is not the layer's. `values`
+    /// follow :attr:`fields`, all of them, and can be NumPy scalars. Rows are
     /// committed every `batch` rows, so a failure part way leaves the
     /// batches before it in place.
     #[pyo3(signature = (rows, *, batch = 10_000))]
@@ -497,10 +530,11 @@ impl PyLayer {
         batch: usize,
     ) -> PyGpkgResult<Vec<i64>> {
         let batch = batch.max(1);
+        let srids = self.srids(py)?;
         let mut fids = Vec::new();
         let mut pending = Vec::with_capacity(batch.min(65_536));
         for row in rows.try_iter()? {
-            pending.push(new_row(&row?)?);
+            pending.push(new_row(&row?, &srids)?);
             if pending.len() >= batch {
                 fids.extend(self.with(py, |l| write_rows(&l, &pending))?);
                 pending.clear();
@@ -536,7 +570,8 @@ impl PyLayer {
         })
     }
 
-    /// Replaces the geometry of row `fid` with ISO WKB, keeping its values.
+    /// Replaces the geometry of row `fid`, keeping its values. `wkb` is as for
+    /// :meth:`insert`.
     /// Returns ``False`` if there is no such row.
     fn update_geometry(&self, py: Python<'_>, fid: i64, wkb: Vec<u8>) -> PyGpkgResult<bool> {
         if self.geometry.is_none() {
@@ -545,6 +580,7 @@ impl PyLayer {
                 self.name
             )));
         }
+        let wkb = self.srids(py)?.iso_wkb(wkb)?;
         let pk = self.primary_key.as_deref().unwrap_or("rowid").to_owned();
         let (name, attributes) = (self.name.as_str(), self.attributes);
         let conversion = conversion_options();

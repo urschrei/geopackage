@@ -443,3 +443,120 @@ def test_an_error_part_way_through_a_read_is_raised_once(path):
         with pytest.raises(g.GeoPackageError, match="not a date"):
             next(rows)
         assert list(rows) == []
+
+
+ALL_TYPES = [
+    ("i", "INTEGER"),
+    ("x", "DOUBLE"),
+    ("ok", "BOOLEAN"),
+    ("name", "TEXT"),
+    ("day", "DATE"),
+    ("at", "DATETIME"),
+]
+
+
+def test_numpy_and_pandas_values_are_stored_as_the_values_they_equal(path):
+    np = pytest.importorskip("numpy")
+    pd = pytest.importorskip("pandas")
+    utc = datetime.timezone.utc
+    day, at = (
+        datetime.date(2020, 1, 2),
+        datetime.datetime(2020, 1, 2, 3, 4, 5, 678000, utc),
+    )
+    plain = [7, 0.5, True, "a", day, at]
+    text = "2020-01-02T03:04:05.678"
+    rows = [
+        [np.int64(7), np.float32(0.5), np.bool_(True), np.str_("a")]
+        + [np.datetime64("2020-01-02"), np.datetime64(text, "ns")],
+        [
+            np.uint8(7),
+            np.float64(0.5),
+            np.True_,
+            "a",
+            day,
+            pd.Timestamp(text, tz="UTC"),
+        ],
+        [np.int32(7), np.float16(0.5), True, "a", day, np.datetime64(text, "ms")],
+        [pd.NA] * 6,
+        [pd.NaT] * 6,
+        [
+            None,
+            float("nan"),
+            None,
+            None,
+            np.datetime64("NaT", "D"),
+            np.datetime64("NaT", "ns"),
+        ],
+    ]
+    with g.GeoPackage.create(path) as gpkg:
+        table = gpkg.create_layer("t", columns=ALL_TYPES)
+        fids = table.insert((np.int64(i), None, row) for i, row in enumerate(rows, 1))
+        assert fids == [1, 2, 3, 4, 5, 6]
+        stored = [values for _, _, values in table.features()]
+        assert stored == [plain] * 3 + [[None] * 6] * 3
+        found = table.features(where="i = ?1", params=[np.int64(7)])
+        assert len(list(found)) == 3
+
+
+def test_numpy_values_without_an_equal_are_rejected(path):
+    np = pytest.importorskip("numpy")
+    with g.GeoPackage.create(path) as gpkg:
+        table = gpkg.create_layer("t", columns=[("x", "DOUBLE")])
+        for value in (np.timedelta64(1, "s"), np.complex128(1), np.array([1.0])):
+            with pytest.raises(TypeError):
+                table.insert([(None, None, [value])])
+        assert table.count() == 0
+
+
+def ewkb_point_z(x, y, z, srid=None):
+    if srid is None:
+        return struct.pack("<BIddd", 1, 0x80000001, x, y, z)
+    return struct.pack("<BIIddd", 1, 0xA0000001, srid, x, y, z)
+
+
+def test_extended_wkb_is_stored_as_iso_wkb(path):
+    iso = struct.pack("<BIddd", 1, 1001, 1, 2, 3)
+    with g.GeoPackage.create(path) as gpkg:
+        gpkg.add_epsg_srs(27700)
+        layer = gpkg.create_layer("pts", "POINT", 27700, z="mandatory")
+        for wkb in (
+            ewkb_point_z(1, 2, 3),
+            ewkb_point_z(1, 2, 3, 27700),
+            ewkb_point_z(1, 2, 3, 0),
+        ):
+            (fid,) = layer.insert([(None, wkb, [])])
+            assert layer.get(fid)[1] == iso
+        assert layer.update_geometry(1, ewkb_point_z(4, 5, 6, 27700))
+        assert layer.get(1)[1] == struct.pack("<BIddd", 1, 1001, 4, 5, 6)
+        with pytest.raises(ValueError, match="4326.*27700"):
+            layer.insert([(None, ewkb_point_z(1, 2, 3, 4326), [])])
+        with pytest.raises(g.GeoPackageError):
+            layer.insert([(None, ewkb_point_z(1, 2, 3)[:-1], [])])
+        assert layer.count() == 3
+        assert [f for f in gpkg.validate() if f.severity == "error"] == []
+
+
+@pytest.mark.parametrize("byte_order", [0, 1])
+def test_extended_wkb_of_every_shapely_type(path, byte_order):
+    shapely = pytest.importorskip("shapely")
+    texts = [
+        "POINT Z (1 2 3)",
+        "LINESTRING Z (1 2 3, 4 5 6)",
+        "POLYGON Z ((0 0 1, 9 0 1, 9 9 1, 0 0 1), (3 1 1, 4 1 1, 4 2 1, 3 1 1))",
+        "MULTIPOINT Z ((1 2 3), (4 5 6))",
+        "MULTILINESTRING Z ((1 2 3, 4 5 6), (7 8 9, 1 1 1))",
+        "MULTIPOLYGON Z (((0 0 1, 9 0 1, 9 9 1, 0 0 1)))",
+        "GEOMETRYCOLLECTION Z (POINT Z (1 2 3), LINESTRING Z (1 2 3, 4 5 6))",
+        "POINT (1 2)",
+    ]
+    shapes = [shapely.set_srid(shapely.from_wkt(text), 4326) for text in texts]
+
+    def wkbs(**options):
+        return [shapely.to_wkb(s, byte_order=byte_order, **options) for s in shapes]
+
+    with g.GeoPackage.create(path) as gpkg:
+        gpkg.add_epsg_srs(4326)
+        layer = gpkg.create_layer("all", "GEOMETRY", 4326, z="optional")
+        for flavour in (wkbs(), wkbs(include_srid=True)):
+            fids = layer.insert((None, wkb, []) for wkb in flavour)
+            assert [layer.get(fid)[1] for fid in fids] == wkbs(flavor="iso")
