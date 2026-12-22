@@ -30,6 +30,7 @@ mod arrow;
 mod arrow_write;
 mod convert;
 mod coverage;
+mod ewkb;
 mod features;
 mod gpkg;
 mod layer;
