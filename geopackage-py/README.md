@@ -40,15 +40,14 @@ streams, with the CRS. With GeoPandas and PyArrow installed:
 import geopandas
 from pygpkg import GeoPackage
 
-with GeoPackage("roads.gpkg", read_only=True, lenient=True) as gpkg:
+with GeoPackage("roads.gpkg", read_only=True) as gpkg:
     roads = geopandas.GeoDataFrame.from_arrow(gpkg.layer("roads").read_arrow())
 
 with GeoPackage.create("copy.gpkg") as gpkg:
     gpkg.write_arrow("roads", roads.to_arrow(), geometry_type="LINESTRING")
 ```
 
-`lenient=True` reads `DATETIME` text that has no fractional seconds, which
-GDAL writes. `read_arrow` takes the same `bbox`, `where` and `columns` as
+`read_arrow` takes the same `bbox`, `where` and `columns` as
 `features`. `Layer.write_arrow` appends to a layer. Each write is one
 transaction.
 

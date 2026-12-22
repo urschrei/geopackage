@@ -17,8 +17,15 @@ for the QGIS plugin, as `geopackage_rs`.
   `GeoPackage.write_arrow` and `Layer.write_arrow` write Arrow data, for
   GeoPandas, PyArrow and other libraries with the Arrow PyCapsule interface.
 
+### Changed
+
+- `DATETIME` text in the common ISO 8601 forms, such as GDAL and GeoPandas
+  write, is read by default. It required `lenient=True`.
+
 ### Fixed
 
+- `GeoPackage.is_open` releases the GIL while it waits for another thread's
+  call. The two threads could wait for each other.
 - `Layer.features` raises `GeoPackageError` if its reader thread stops before
   the last row. The iteration ended without an error, as if the layer had no
   more rows.

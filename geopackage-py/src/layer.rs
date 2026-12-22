@@ -12,7 +12,7 @@ use pyo3::types::{PyDict, PyTuple};
 use crate::PyGpkgResult;
 use crate::convert::{py_to_value, py_to_values};
 use crate::features::{LayerQuery, PyFeatureIterator};
-use crate::gpkg::{PyExtension, PyGeoPackage, lookup_error, zm_name};
+use crate::gpkg::{PyExtension, PyGeoPackage, conversion_options, lookup_error, zm_name};
 
 /// A value column: every column except the primary key and the geometry.
 #[pyclass(name = "Field", module = "pygpkg", frozen, get_all)]
@@ -102,7 +102,7 @@ impl PyLayer {
         name: &str,
         attributes: bool,
     ) -> PyGpkgResult<Self> {
-        let conversion = gpkg.get().conversion_options();
+        let conversion = conversion_options();
         let (fields, geometry, primary_key) = gpkg
             .get()
             .with(gpkg.py(), |g| {
@@ -153,7 +153,7 @@ impl PyLayer {
         f: impl FnOnce(Layer<'_>) -> geopackage::Result<R> + Send,
     ) -> PyGpkgResult<R> {
         let (name, attributes) = (self.name.as_str(), self.attributes);
-        let conversion = self.gpkg.get().conversion_options();
+        let conversion = conversion_options();
         self.gpkg
             .get()
             .with(py, |g| f(open_layer(g, name, attributes, conversion)?))
@@ -200,7 +200,7 @@ impl PyLayer {
             columns,
             geometry: geometry && self.geometry.is_some(),
             geometry_column: self.geometry.as_ref().map(|g| g.column_name.clone()),
-            conversion: self.gpkg.get().conversion_options(),
+            conversion: conversion_options(),
         })
     }
 }
@@ -547,7 +547,7 @@ impl PyLayer {
         }
         let pk = self.primary_key.as_deref().unwrap_or("rowid").to_owned();
         let (name, attributes) = (self.name.as_str(), self.attributes);
-        let conversion = self.gpkg.get().conversion_options();
+        let conversion = conversion_options();
         self.gpkg.get().with(py, |g| {
             let layer = open_layer(g, name, attributes, conversion)?;
             let clause = format!("{} = ?1", crate::convert::quote_ident(&pk));

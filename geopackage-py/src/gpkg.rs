@@ -23,9 +23,11 @@ use crate::{GeoPackageError, IntoPyResult, PyGpkgResult, to_py};
 /// ``read_only=True`` opens it read-only, and ``lenient=True`` accepts the
 /// defects a repair tool has to be able to open (a legacy ``application_id``,
 /// a missing ``gpkg_geometry_columns``, an unsupported extension), recording
-/// them in :meth:`open_warnings`. ``lenient=True`` also reads ``DATETIME``
-/// text in the common ISO 8601 forms other than GeoPackage's own, such as
-/// second precision or another number of fractional digits.
+/// them in :meth:`open_warnings`.
+///
+/// ``DATETIME`` text is read in the common ISO 8601 forms as well as
+/// GeoPackage's own, and written in GeoPackage's own.
+///
 /// :meth:`create` makes a new file.
 ///
 /// The object is a context manager that closes the file on exit.
@@ -36,7 +38,6 @@ pub struct PyGeoPackage {
     user: Mutex<Option<ThreadId>>,
     path: PathBuf,
     read_only: bool,
-    conversion: ConversionOptions,
 }
 
 impl PyGeoPackage {
@@ -79,12 +80,13 @@ impl PyGeoPackage {
     pub(crate) fn path(&self) -> &PathBuf {
         &self.path
     }
+}
 
-    /// How the file's layers convert stored values: lenient for a file
-    /// opened with ``lenient=True``.
-    pub(crate) fn conversion_options(&self) -> ConversionOptions {
-        self.conversion
-    }
+/// How layers convert stored values. `DATETIME` text is read in the common ISO
+/// 8601 forms: GDAL, and so GeoPandas and QGIS, writes some that are not the
+/// GeoPackage form.
+pub(crate) fn conversion_options() -> ConversionOptions {
+    ConversionOptions::lenient()
 }
 
 pub(crate) fn parse_geometry_type(name: &str) -> PyGpkgResult<GeometryType> {
@@ -166,11 +168,6 @@ impl PyGeoPackage {
             user: Mutex::new(None),
             path,
             read_only,
-            conversion: if lenient {
-                ConversionOptions::lenient()
-            } else {
-                ConversionOptions::default()
-            },
         })
     }
 
@@ -183,7 +180,6 @@ impl PyGeoPackage {
             user: Mutex::new(None),
             path,
             read_only: false,
-            conversion: ConversionOptions::default(),
         })
     }
 
@@ -224,8 +220,9 @@ impl PyGeoPackage {
 
     /// Whether the connection is still open.
     #[getter]
-    fn is_open(&self) -> PyGpkgResult<bool> {
-        Ok(self.guard()?.is_some())
+    fn is_open(&self, py: Python<'_>) -> PyGpkgResult<bool> {
+        // Without the GIL, which the holder of the lock can be waiting for.
+        py.detach(|| Ok(self.guard()?.is_some()))
     }
 
     /// The GeoPackage version the file declares, such as ``"1.4.0"``.
