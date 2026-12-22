@@ -30,6 +30,12 @@ Geometry crosses the boundary as ISO WKB, so `shapely.from_wkb`,
 `features()` call streams from its own read-only connection on a background
 thread, in chunks, with the GIL released while it waits.
 
+The book has a
+[guide](https://urschrei.github.io/geopackage/how-to/python.html) with more
+examples, and a
+[reference](https://urschrei.github.io/geopackage/python-reference.html) for
+every class and method.
+
 ## Data frames
 
 `Layer.read_arrow` and `GeoPackage.write_arrow` exchange whole layers as
@@ -100,6 +106,10 @@ QGIS's Python share: `--no-default-features --auditwheel skip`, with the
 settings that `scripts/host_sqlite.py` prints on macOS.
 `--no-default-features` also omits `read_arrow` and `write_arrow` (the
 `arrow` feature), which the plugin does not use.
+
+After a change to a docstring or to the type stubs, install the module and run
+`scripts/python_docs.py`. It copies the docstrings into the stubs, and writes
+the book's Python reference.
 
 ## Not yet bound
 
