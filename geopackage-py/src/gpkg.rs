@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
+use std::thread::ThreadId;
 
 use geopackage::core::types::{ColumnType, GeometryType, ZmFlag};
 use geopackage::{
@@ -31,6 +32,8 @@ use crate::{GeoPackageError, IntoPyResult, PyGpkgResult, to_py};
 #[pyclass(name = "GeoPackage", module = "pygpkg", frozen)]
 pub struct PyGeoPackage {
     inner: Mutex<Option<GeoPackage>>,
+    /// The thread in `with`, which would wait for itself if it locked again.
+    user: Mutex<Option<ThreadId>>,
     path: PathBuf,
     read_only: bool,
     conversion: ConversionOptions,
@@ -38,7 +41,18 @@ pub struct PyGeoPackage {
 
 impl PyGeoPackage {
     fn guard(&self) -> PyGpkgResult<MutexGuard<'_, Option<GeoPackage>>> {
+        if *self.user()? == Some(std::thread::current().id()) {
+            return Err(GeoPackageError::new_err(
+                "the GeoPackage is in use by the call that is reading this data",
+            ));
+        }
         self.inner
+            .lock()
+            .map_err(|_poisoned| GeoPackageError::new_err("the connection's lock is poisoned"))
+    }
+
+    fn user(&self) -> PyGpkgResult<MutexGuard<'_, Option<ThreadId>>> {
+        self.user
             .lock()
             .map_err(|_poisoned| GeoPackageError::new_err("the connection's lock is poisoned"))
     }
@@ -54,7 +68,10 @@ impl PyGeoPackage {
             let gpkg = guard
                 .as_ref()
                 .ok_or_else(|| GeoPackageError::new_err("the GeoPackage is closed"))?;
-            f(gpkg).py()
+            *self.user()? = Some(std::thread::current().id());
+            let result = f(gpkg);
+            *self.user()? = None;
+            result.py()
         })
     }
 
@@ -70,7 +87,7 @@ impl PyGeoPackage {
     }
 }
 
-fn parse_geometry_type(name: &str) -> PyGpkgResult<GeometryType> {
+pub(crate) fn parse_geometry_type(name: &str) -> PyGpkgResult<GeometryType> {
     GeometryType::parse(&name.to_ascii_uppercase())
         .ok_or_else(|| PyValueError::new_err(format!("unknown geometry type {name:?}")))
 }
@@ -146,6 +163,7 @@ impl PyGeoPackage {
             .py()?;
         Ok(Self {
             inner: Mutex::new(Some(gpkg)),
+            user: Mutex::new(None),
             path,
             read_only,
             conversion: if lenient {
@@ -162,6 +180,7 @@ impl PyGeoPackage {
         let gpkg = py.detach(|| GeoPackage::create(&path)).py()?;
         Ok(Self {
             inner: Mutex::new(Some(gpkg)),
+            user: Mutex::new(None),
             path,
             read_only: false,
             conversion: ConversionOptions::default(),

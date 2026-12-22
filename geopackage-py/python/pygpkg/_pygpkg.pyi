@@ -3,7 +3,7 @@
 import datetime
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from os import PathLike
-from typing import Any, Literal, Optional, Union
+from typing import Any, Literal, Optional, Protocol, Union
 
 from typing_extensions import TypeAlias
 
@@ -15,6 +15,14 @@ Row: TypeAlias = tuple[int, Optional[bytes], list[Value]]
 ZmFlag: TypeAlias = Union[Literal["prohibited", "mandatory", "optional"], int]
 
 class GeoPackageError(Exception): ...
+
+class _ArrowStreamExportable(Protocol):
+    def __arrow_c_stream__(self, requested_schema: Any = None) -> object: ...
+
+class _ArrowArrayExportable(Protocol):
+    def __arrow_c_array__(self, requested_schema: Any = None) -> tuple[object, object]: ...
+
+ArrowData: TypeAlias = Union[_ArrowStreamExportable, _ArrowArrayExportable]
 
 class Srs:
     srs_id: int
@@ -115,6 +123,7 @@ class Layer:
         *,
         batch: int = 10000,
     ) -> list[int]: ...
+    def write_arrow(self, data: ArrowData) -> list[int]: ...
     def update_attributes(self, fid: int, values: Mapping[str, Value]) -> bool: ...
     def update_geometry(self, fid: int, wkb: bytes) -> bool: ...
     def delete(self, fids: Sequence[int]) -> int: ...
@@ -198,6 +207,16 @@ class GeoPackage:
         spatial_index: bool = True,
         primary_key: Optional[str] = None,
         geometry_column: Optional[str] = None,
+    ) -> Layer: ...
+    def write_arrow(
+        self,
+        name: str,
+        data: ArrowData,
+        *,
+        geometry_type: str = "GEOMETRY",
+        srs_id: Optional[int] = None,
+        spatial_index: bool = True,
+        primary_key: Optional[str] = None,
     ) -> Layer: ...
     def add_epsg_srs(self, code: int) -> bool: ...
     def add_srs(
