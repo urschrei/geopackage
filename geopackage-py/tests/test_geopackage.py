@@ -143,20 +143,25 @@ def test_value_round_trip(path):
         table.insert([(None, None, [None, None, None, None])])  # NOT NULL
 
 
-def test_lenient_reads_other_datetime_forms(path):
-    gpkg = g.GeoPackage.create(path)
-    gpkg.create_layer("t", None, columns=[("dt", "DATETIME")])
-    gpkg.close()
-    # One fractional digit, as one Esri export writes it.
-    damage(path, "INSERT INTO t (dt) VALUES ('2017-08-01T00:00:00.0Z')")
-    expected = datetime.datetime(2017, 8, 1, tzinfo=datetime.timezone.utc)
-
-    with g.GeoPackage(path, read_only=True) as strict:
-        with pytest.raises(g.GeoPackageError, match="invalid date/datetime"):
-            list(strict.attributes("t").features())
-    with g.GeoPackage(path, read_only=True, lenient=True) as lenient:
-        table = lenient.attributes("t")
-        assert [values for _, _, values in table.features()] == [[expected]]
+def test_reads_other_datetime_forms(path):
+    """GDAL writes second precision, and one Esri export one digit."""
+    with g.GeoPackage.create(path) as gpkg:
+        table = gpkg.create_layer("t", columns=[("at", "DATETIME")])
+        table.insert([(None, None, [None])] * 4)
+    forms = [
+        "2020-01-01T00:00:00Z",
+        "2020-01-01 00:00:00",
+        "2020-01-01T02:00:00+02:00",
+        "2020-01-01T00:00:00.0Z",
+    ]
+    with sqlite3.connect(path) as db:
+        db.executemany("UPDATE t SET at = ? WHERE fid = ?", zip(forms, (1, 2, 3, 4)))
+    expected = datetime.datetime(2020, 1, 1, tzinfo=datetime.timezone.utc)
+    with g.GeoPackage(path, read_only=True) as gpkg:
+        table = gpkg.attributes("t")
+        values = [values[0] for _, _, values in table.features()]
+        assert values[0] == values[2] == values[3] == expected
+        assert values[1] in (expected, expected.replace(tzinfo=None))
         assert table.get(1)[2] == [expected]
 
 
