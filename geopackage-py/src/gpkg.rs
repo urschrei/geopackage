@@ -89,6 +89,13 @@ pub(crate) fn conversion_options() -> ConversionOptions {
     ConversionOptions::lenient()
 }
 
+/// The EPSG code of `srs`, or `None` for an SRS that EPSG does not define.
+pub(crate) fn epsg_code(srs: &Srs) -> Option<i32> {
+    srs.organization
+        .eq_ignore_ascii_case("EPSG")
+        .then_some(srs.organization_coordsys_id)
+}
+
 pub(crate) fn parse_geometry_type(name: &str) -> PyGpkgResult<GeometryType> {
     GeometryType::parse(&name.to_ascii_uppercase())
         .ok_or_else(|| PyValueError::new_err(format!("unknown geometry type {name:?}")))

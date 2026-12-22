@@ -14,7 +14,7 @@ use arrow_array::cast::AsArray;
 use arrow_array::{Array, RecordBatch, RecordBatchReader};
 use arrow_schema::{ArrowError, DataType, Field, Schema, SchemaRef};
 use geopackage::core::types::ZmFlag;
-use geopackage::{GeoPackage, GeometrySpec, Srs, TableSchemaBuilder};
+use geopackage::{GeoPackage, GeometrySpec, TableSchemaBuilder};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3_arrow::input::AnyRecordBatch;
@@ -22,7 +22,7 @@ use serde_json::Value;
 
 use crate::PyGpkgResult;
 use crate::ewkb::type_code;
-use crate::gpkg::{PyGeoPackage, parse_geometry_type};
+use crate::gpkg::{PyGeoPackage, epsg_code, parse_geometry_type};
 use crate::layer::PyLayer;
 use crate::transaction::in_transaction;
 
@@ -280,7 +280,7 @@ fn crs_from_json(crs: &Value) -> DataCrs {
 /// The file's `srs_id` for an EPSG code, whose definition is added if the file
 /// has none.
 fn epsg_srs_id(gpkg: &GeoPackage, code: i32) -> geopackage::Result<i32> {
-    if let Some(srs) = gpkg.srs_list()?.iter().find(|s| is_epsg(s, code)) {
+    if let Some(srs) = gpkg.srs_list()?.iter().find(|s| epsg_code(s) == Some(code)) {
         return Ok(srs.srs_id);
     }
     if gpkg.add_epsg_srs(code)? {
@@ -289,11 +289,6 @@ fn epsg_srs_id(gpkg: &GeoPackage, code: i32) -> geopackage::Result<i32> {
         // Another SRS has the code as its `srs_id`.
         Err(geopackage::Error::UnknownEpsgCode { code })
     }
-}
-
-/// Whether `srs` is the EPSG definition `code`.
-fn is_epsg(srs: &Srs, code: i32) -> bool {
-    srs.organization.eq_ignore_ascii_case("EPSG") && srs.organization_coordsys_id == code
 }
 
 #[pymethods]
@@ -412,13 +407,12 @@ impl PyLayer {
         if let Some(geometry) = &self.geometry {
             let srs_id = geometry.srs_id;
             let srs = self.gpkg.get().with(py, |g| g.srs(srs_id))?;
-            if let (DataCrs::Epsg(code), Some(srs)) = (&input.crs, srs)
-                && srs.organization.eq_ignore_ascii_case("EPSG")
-                && !is_epsg(&srs, *code)
+            if let (DataCrs::Epsg(data), Some(layer)) =
+                (&input.crs, srs.as_ref().and_then(epsg_code))
+                && *data != layer
             {
                 return Err(PyValueError::new_err(format!(
-                    "the data's CRS is EPSG:{code}, and the layer's is EPSG:{}",
-                    srs.organization_coordsys_id
+                    "the data's CRS is EPSG:{data}, and the layer's is EPSG:{layer}"
                 )));
             }
             input = input.name_geometry(&geometry.column_name);
