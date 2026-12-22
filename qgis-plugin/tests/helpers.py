@@ -3,7 +3,7 @@
 import struct
 import zlib
 
-import geopackage_rs as g
+import pygpkg as g
 
 
 def point(x, y):

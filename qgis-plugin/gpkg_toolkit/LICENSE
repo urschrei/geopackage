@@ -12,5 +12,5 @@ or later.
 
 The released plugin holds both files next to this one. In the source
 repository, https://github.com/urschrei/geopackage, they are at its root.
-The compiled parts of the plugin, the geopackage_rs module and the native
+The compiled parts of the plugin, the pygpkg module and the native
 data provider, are built from that repository under the same licences.

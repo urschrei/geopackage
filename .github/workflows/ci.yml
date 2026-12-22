@@ -84,7 +84,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: python -m pip install maturin pytest
       - run: maturin build -m geopackage-py/Cargo.toml -o dist
-      - run: python -m pip install --no-index --find-links dist geopackage-rs
+      - run: python -m pip install --no-index --find-links dist pygpkg
       - run: python -m pytest geopackage-py/tests
 
   # The QGIS plugin, under headless QGIS from the distribution's packages
@@ -104,7 +104,7 @@ jobs:
           /usr/bin/python3 -m venv --system-site-packages venv
           venv/bin/pip install maturin pytest
           venv/bin/maturin build -m geopackage-py/Cargo.toml --no-default-features --auditwheel skip -o dist
-          venv/bin/pip install --no-index --find-links dist geopackage-rs
+          venv/bin/pip install --no-index --find-links dist pygpkg
           python3 scripts/host_sqlite.py --check dist/*.whl
       - run: venv/bin/python -m pytest qgis-plugin/tests
         env:
@@ -188,7 +188,7 @@ jobs:
           else
             maturin build -m geopackage-py/Cargo.toml --no-default-features --auditwheel skip -o dist
           fi
-          pip install --no-index --find-links dist geopackage-rs
+          pip install --no-index --find-links dist pygpkg
       - run: cargo fmt --manifest-path geopackage-qgis/Cargo.toml --check
       - run: cargo clippy --release --all-targets --manifest-path geopackage-qgis/Cargo.toml -- -D warnings
       - run: cargo build --release --manifest-path geopackage-qgis/Cargo.toml

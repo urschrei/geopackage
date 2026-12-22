@@ -193,7 +193,7 @@ fn read(query: &FeatureQuery, tx: &SyncSender<Message>) -> geopackage::Result<()
 }
 
 /// An iterator of ``(fid, wkb, values)`` tuples, from `Layer.features`.
-#[pyclass(name = "FeatureIterator", module = "geopackage_rs", frozen)]
+#[pyclass(name = "FeatureIterator", module = "pygpkg", frozen)]
 pub struct PyFeatureIterator {
     rx: Mutex<Option<Receiver<Message>>>,
     buffer: Mutex<VecDeque<Row>>,

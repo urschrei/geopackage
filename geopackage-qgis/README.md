@@ -127,12 +127,12 @@ the Plugin Manager:
     ln -s $PWD/../qgis-plugin/gpkg_toolkit \
         ~/Library/Application\ Support/QGIS/QGIS4/profiles/default/python/plugins/gpkg_toolkit
 
-Then build the provider and the plugin's Python module, `geopackage_rs`, into
+Then build the provider and the plugin's Python module, `pygpkg`, into
 that copy:
 
     python3 ../scripts/dev_qgis_plugin.py
 
-The script unpacks `geopackage_rs` into
+The script unpacks `pygpkg` into
 `gpkg_toolkit/ext-libs/macos-universal2/`, which the plugin's menu actions
 and Processing algorithms need. It links the provider into
 `gpkg_toolkit/ext-libs/macos-universal2/qgis-4.0/`, with the QGIS version

@@ -4,7 +4,7 @@
     scripts/dev_qgis_plugin.py [--no-module] [--no-provider]
 
 For a QGIS whose profile links to `qgis-plugin/gpkg_toolkit`. The script
-builds `geopackage_rs` with maturin (through `uvx`) and unpacks it into
+builds `pygpkg` with maturin (through `uvx`) and unpacks it into
 `gpkg_toolkit/ext-libs/<platform>/`. Then it builds the native data provider
 and links it into `gpkg_toolkit/ext-libs/<platform>/qgis-<major>.<minor>/`,
 with the QGIS version from the headers the build used. Both builds link the
@@ -70,7 +70,7 @@ def run(command, **kwargs):
 
 
 def install_module(tag):
-    """Builds `geopackage_rs` and replaces the copy in `ext-libs/<tag>`."""
+    """Builds `pygpkg` and replaces the copy in `ext-libs/<tag>`."""
     command = ["uvx", "maturin", "build", "--release", "-m", "geopackage-py/Cargo.toml"]
     if not sys.platform.startswith("win"):
         # The host's SQLite, which the wheel must not carry a copy of.
@@ -82,16 +82,16 @@ def install_module(tag):
         run([*command, "-o", out], cwd=ROOT, env=env)
         (wheel,) = pathlib.Path(out).glob("*.whl")
         destination = EXT_LIBS / tag
-        shutil.rmtree(destination / "geopackage_rs", ignore_errors=True)
+        shutil.rmtree(destination / "pygpkg", ignore_errors=True)
         with zipfile.ZipFile(wheel) as source:
             members = [
                 name
                 for name in source.namelist()
-                if name.startswith("geopackage_rs/") and "__pycache__" not in name
+                if name.startswith("pygpkg/") and "__pycache__" not in name
             ]
             source.extractall(destination, members)
     print(f"{wheel.name} -> {destination.relative_to(ROOT)}")
-    for module in (destination / "geopackage_rs").iterdir():
+    for module in (destination / "pygpkg").iterdir():
         if module.suffix in (".so", ".pyd"):
             host_sqlite.check(str(module))
 
@@ -194,9 +194,7 @@ def revision():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument(
-        "--no-module", action="store_true", help="do not build geopackage_rs"
-    )
+    parser.add_argument("--no-module", action="store_true", help="do not build pygpkg")
     parser.add_argument(
         "--no-provider", action="store_true", help="do not build the native provider"
     )
@@ -206,7 +204,7 @@ def main():
     built = []
     if not args.no_module:
         install_module(tag)
-        built.append("geopackage_rs")
+        built.append("pygpkg")
     if not args.no_provider:
         major, minor = install_provider(tag)
         built.append(f"native provider for QGIS {major}.{minor}")
@@ -221,9 +219,7 @@ def main():
     stamp = datetime.datetime.now().isoformat(timespec="minutes")
     source = f"built from {revision()} at {stamp}"
     lines = [
-        line
-        for line in lines
-        if not line.startswith(("geopackage_rs:", "native provider"))
+        line for line in lines if not line.startswith(("pygpkg:", "native provider"))
     ]
     lines = [f"{part}: {source}" for part in built] + lines
     record.write_text("\n".join(lines) + "\n", encoding="utf-8")

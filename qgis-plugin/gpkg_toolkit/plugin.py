@@ -28,7 +28,7 @@ def menu_algorithms():
 def register_data_provider():
     """Registers the ``geopackage_rs`` vector provider: the native build for
     the running QGIS where the plugin has one, otherwise the Python provider,
-    if the ``geopackage_rs`` module loaded. Both serve the same key, so a
+    if the ``pygpkg`` module loaded. Both serve the same key, so a
     project opens with either. Called from both entry points, since a
     headless Processing run never calls ``initGui``. Returns which provider
     serves the key: ``"native"``, ``"python"`` or ``None``."""
@@ -82,7 +82,7 @@ class GpkgToolkitPlugin:
         self.initProcessing()
         from qgis.PyQt.QtWidgets import QAction
 
-        # Without the geopackage_rs module, no algorithm is registered.
+        # Without the pygpkg module, no algorithm is registered.
         if native.gpkg is None:
             return
         window = self.iface.mainWindow()

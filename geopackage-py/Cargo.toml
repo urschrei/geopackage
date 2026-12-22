@@ -17,9 +17,9 @@ categories.workspace = true
 publish = false
 
 [lib]
-# The Python import name of the native module, under the `geopackage_rs`
+# The Python import name of the native module, under the `pygpkg`
 # package that `python/` supplies.
-name = "_geopackage_rs"
+name = "_pygpkg"
 # `cdylib` only. There are no Rust tests: the suite is pytest, in `tests/`,
 # run against the built module, which is what a consumer imports.
 crate-type = ["cdylib"]

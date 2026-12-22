@@ -13,7 +13,10 @@ import shutil
 import sqlite3
 import struct
 
+import pygpkg as g
 import pytest
+from gpkg_toolkit import compat, native_provider
+from gpkg_toolkit.data_provider import PROVIDER_KEY, decode_uri, encode_uri, register
 from qgis.core import (
     QgsCoordinateReferenceSystem,
     QgsCoordinateTransform,
@@ -29,10 +32,6 @@ from qgis.core import (
 )
 from qgis.PyQt.QtCore import QByteArray, QDate, QDateTime, QSize, QTime, QTimeZone
 from qgis.PyQt.QtGui import QColor
-
-import geopackage_rs as g
-from gpkg_toolkit import compat, native_provider
-from gpkg_toolkit.data_provider import PROVIDER_KEY, decode_uri, encode_uri, register
 
 FIXTURES = os.path.join(
     os.path.dirname(__file__), "..", "..", "geopackage", "tests", "fixtures"

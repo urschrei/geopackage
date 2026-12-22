@@ -1,7 +1,7 @@
 # GeoPackage Toolkit for QGIS
 
 A QGIS plugin built on the `geopackage` crate, through the
-[`geopackage-rs`](../geopackage-py) bindings. It adds a vector data
+[`pygpkg`](../geopackage-py) bindings. It adds a vector data
 provider, `geopackage_rs`, which reads and edits GeoPackage layers through
 the crate instead of GDAL. It also adds Processing algorithms that validate
 and repair files, and that read tiled gridded coverages.
@@ -22,7 +22,7 @@ The user documentation is in the book:
 | `gpkg_toolkit/plugin.py` | Entry point: registers the provider, the Processing provider and the menu |
 | `gpkg_toolkit/algorithms/` | The Processing algorithms |
 | `gpkg_toolkit/data_provider.py` | The Python implementation of the `geopackage_rs` provider |
-| `gpkg_toolkit/native.py` | Loads the `geopackage_rs` module from `ext-libs/<platform>/` |
+| `gpkg_toolkit/native.py` | Loads the `pygpkg` module from `ext-libs/<platform>/` |
 | `gpkg_toolkit/native_provider.py` | Loads the native provider from `ext-libs/<platform>/qgis-<version>/` |
 | `gpkg_toolkit/compat.py` | The enums that moved between QGIS 3 and 4 |
 | `tests/` | Headless tests, run in CI under Ubuntu's QGIS 3.34 and conda-forge's QGIS 4.2 |

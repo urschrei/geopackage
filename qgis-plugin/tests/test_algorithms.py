@@ -3,7 +3,10 @@
 import datetime
 import sqlite3
 
+import pygpkg as g
 import pytest
+from gpkg_toolkit import compat
+from helpers import coverage_gpkg, points_gpkg
 from qgis.core import (
     QgsCoordinateReferenceSystem,
     QgsCoordinateTransform,
@@ -13,10 +16,6 @@ from qgis.core import (
     QgsProject,
     QgsVectorLayer,
 )
-
-import geopackage_rs as g
-from gpkg_toolkit import compat
-from helpers import coverage_gpkg, points_gpkg
 
 
 def table_rows(layer):
@@ -33,9 +32,8 @@ def is_null(value):
 
 
 def test_the_provider_loads_every_algorithm():
-    from qgis.core import QgsApplication
-
     from gpkg_toolkit.algorithms import ALGORITHMS
+    from qgis.core import QgsApplication
 
     provider = QgsApplication.processingRegistry().providerById("gpkgtoolkit")
     assert provider is not None

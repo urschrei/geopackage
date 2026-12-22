@@ -1,6 +1,6 @@
 name: qgis-plugin
 
-# Builds the geopackage-rs abi3 wheel for each platform QGIS ships on, and the
+# Builds the pygpkg abi3 wheel for each platform QGIS ships on, and the
 # native data provider for each platform and QGIS 4 minor version, packs them
 # into one QGIS plugin zip, and attaches the zip and the wheels to the GitHub
 # release. The plugin has releases of its own, tagged `qgis-plugin-vX.Y.Z`,

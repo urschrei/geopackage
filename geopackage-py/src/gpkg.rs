@@ -28,7 +28,7 @@ use crate::{GeoPackageError, IntoPyResult, PyGpkgResult, to_py};
 /// :meth:`create` makes a new file.
 ///
 /// The object is a context manager that closes the file on exit.
-#[pyclass(name = "GeoPackage", module = "geopackage_rs", frozen)]
+#[pyclass(name = "GeoPackage", module = "pygpkg", frozen)]
 pub struct PyGeoPackage {
     inner: Mutex<Option<GeoPackage>>,
     path: PathBuf,
@@ -526,7 +526,7 @@ impl PyGeoPackage {
 }
 
 /// A row of ``gpkg_spatial_ref_sys``.
-#[pyclass(name = "Srs", module = "geopackage_rs", frozen)]
+#[pyclass(name = "Srs", module = "pygpkg", frozen)]
 pub struct PySrs(pub(crate) Srs);
 
 #[pymethods]
@@ -590,7 +590,7 @@ impl PySrs {
 }
 
 /// One thing `GeoPackage.validate` found.
-#[pyclass(name = "Finding", module = "geopackage_rs", frozen, get_all)]
+#[pyclass(name = "Finding", module = "pygpkg", frozen, get_all)]
 pub struct PyFinding {
     /// ``"error"``, ``"warning"`` or ``"advisory"``.
     severity: String,
@@ -613,7 +613,7 @@ impl PyFinding {
 }
 
 /// A row of ``gpkg_extensions``.
-#[pyclass(name = "Extension", module = "geopackage_rs", frozen, get_all)]
+#[pyclass(name = "Extension", module = "pygpkg", frozen, get_all)]
 pub struct PyExtension {
     /// The extension name, such as ``"gpkg_rtree_index"``.
     name: String,

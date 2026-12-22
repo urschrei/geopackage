@@ -17,7 +17,7 @@ Processing algorithms. To install it, see
 The zip contains compiled code for each platform it supports. A file is chosen
 when the plugin loads.
 
-| Platform | `geopackage_rs` module | Native provider |
+| Platform | `pygpkg` module | Native provider |
 |---|---|---|
 | Linux x86_64 (glibc 2.28 or later) | yes | QGIS 4.0, 4.2 |
 | Linux aarch64 (glibc 2.28 or later) | yes | QGIS 4.0, 4.2 |
@@ -241,5 +241,5 @@ its WKT otherwise.
 | Add GeoPackage layer with this plugin | Asks for a file and a layer, and adds the layer through `geopackage_rs` |
 | Each [algorithm](#algorithms), in the toolbox's groups | Opens the algorithm's dialog |
 
-The menu has no entries when the `geopackage_rs` module does not load. The
+The menu has no entries when the `pygpkg` module does not load. The
 *GeoPackage Toolkit* tab of the *Log Messages* panel gives the reason.
