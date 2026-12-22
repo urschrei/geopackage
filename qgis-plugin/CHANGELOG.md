@@ -13,6 +13,12 @@ shows.
 
 ## [Unreleased]
 
+### Fixed
+
+- The plugin loads its own copy of the native module when the module is also
+  installed in QGIS's Python. On Linux and macOS, an installed copy with a
+  SQLite of its own could write to a file that QGIS was writing to.
+
 ## [0.15.1] - 2026-12-21
 
 This release is built with the library changes in the crates' 0.14.5.
