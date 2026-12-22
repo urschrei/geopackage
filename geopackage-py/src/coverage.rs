@@ -13,12 +13,19 @@ use crate::gpkg::{PyGeoPackage, lookup_error};
 #[pyclass(name = "TileMatrix", module = "geopackage_rs", frozen, get_all)]
 #[derive(Clone)]
 pub struct PyTileMatrix {
+    /// The zoom level.
     zoom_level: i64,
+    /// The number of tile columns.
     matrix_width: i64,
+    /// The number of tile rows.
     matrix_height: i64,
+    /// The width of a tile, in pixels.
     tile_width: i64,
+    /// The height of a tile, in pixels.
     tile_height: i64,
+    /// The width of a pixel, in SRS units.
     pixel_x_size: f64,
+    /// The height of a pixel, in SRS units.
     pixel_y_size: f64,
 }
 
@@ -171,6 +178,7 @@ impl PyCoverage {
         format!("Coverage({:?})", self.name)
     }
 
+    /// The table name.
     #[getter]
     fn name(&self) -> &str {
         &self.name
@@ -182,16 +190,19 @@ impl PyCoverage {
         &self.ancillary.datatype
     }
 
+    /// The factor applied to a stored sample, before :attr:`offset`.
     #[getter]
     fn scale(&self) -> f64 {
         self.ancillary.scale
     }
 
+    /// The value added to a scaled sample.
     #[getter]
     fn offset(&self) -> f64 {
         self.ancillary.offset
     }
 
+    /// The smallest meaningful difference between values, or ``None``.
     #[getter]
     fn precision(&self) -> Option<f64> {
         self.ancillary.precision
@@ -209,11 +220,13 @@ impl PyCoverage {
         self.ancillary.uom.as_deref()
     }
 
+    /// The name of the measured quantity, or ``None``.
     #[getter]
     fn field_name(&self) -> Option<&str> {
         self.ancillary.field_name.as_deref()
     }
 
+    /// The definition of the measured quantity, or ``None``.
     #[getter]
     fn quantity_definition(&self) -> Option<&str> {
         self.ancillary.quantity_definition.as_deref()
@@ -226,6 +239,7 @@ impl PyCoverage {
         self.ancillary.grid_cell_encoding.as_deref()
     }
 
+    /// The ``srs_id`` of the tile matrix set.
     #[getter]
     fn srs_id(&self) -> i32 {
         self.set.srs_id
@@ -242,11 +256,13 @@ impl PyCoverage {
         )
     }
 
+    /// The zoom levels, each a `TileMatrix`.
     #[getter]
     fn matrices(&self) -> Vec<PyTileMatrix> {
         self.matrices.iter().map(PyTileMatrix::from).collect()
     }
 
+    /// The numbers of the zoom levels in :attr:`matrices`.
     #[getter]
     fn zoom_levels(&self) -> Vec<i64> {
         self.matrices.iter().map(|m| m.zoom_level).collect()

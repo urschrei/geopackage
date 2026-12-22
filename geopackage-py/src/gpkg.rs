@@ -531,18 +531,22 @@ pub struct PySrs(pub(crate) Srs);
 
 #[pymethods]
 impl PySrs {
+    /// The identifier that layers in this file refer to.
     #[getter]
     fn srs_id(&self) -> i32 {
         self.0.srs_id
     }
+    /// The SRS name.
     #[getter]
     fn name(&self) -> &str {
         &self.0.name
     }
+    /// The defining authority, such as ``"EPSG"``, or ``"NONE"``.
     #[getter]
     fn organization(&self) -> &str {
         &self.0.organization
     }
+    /// The authority's code for the SRS.
     #[getter]
     fn organization_coordsys_id(&self) -> i32 {
         self.0.organization_coordsys_id
@@ -558,10 +562,12 @@ impl PySrs {
     fn definition_wkt2(&self) -> Option<&str> {
         self.0.definition_wkt2.as_deref()
     }
+    /// The description, or ``None``.
     #[getter]
     fn description(&self) -> Option<&str> {
         self.0.description.as_deref()
     }
+    /// The coordinate epoch of a dynamic SRS, in decimal years, or ``None``.
     #[getter]
     fn epoch(&self) -> Option<f64> {
         self.0.epoch
@@ -591,7 +597,9 @@ pub struct PyFinding {
     /// The kind of finding, such as ``"SpatialIndexOutOfStep"``; stable
     /// enough to filter on.
     code: String,
+    /// What was found, as a sentence.
     message: String,
+    /// The table it concerns, or ``None`` for the file as a whole.
     table_name: Option<String>,
     /// The library operation that puts it right, if there is one.
     repair: Option<String>,
@@ -607,9 +615,13 @@ impl PyFinding {
 /// A row of ``gpkg_extensions``.
 #[pyclass(name = "Extension", module = "geopackage_rs", frozen, get_all)]
 pub struct PyExtension {
+    /// The extension name, such as ``"gpkg_rtree_index"``.
     name: String,
+    /// The table it applies to, or ``None`` for the file as a whole.
     table_name: Option<String>,
+    /// The column it applies to, or ``None``.
     column_name: Option<String>,
+    /// The URL or text that defines the extension.
     definition: String,
     /// ``"read-write"`` or ``"write-only"``.
     scope: String,
