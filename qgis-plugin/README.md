@@ -71,19 +71,25 @@ writes from the newest release that has a plugin zip. A crate release
 # A Python that sees QGIS's bindings, with the native module built into it.
 # The module links QGIS's SQLite (on macOS, with the settings that
 # scripts/host_sqlite.py prints; on Windows, omit the two flags).
-python3 -m venv --system-site-packages venv
-venv/bin/pip install maturin pytest
-venv/bin/maturin develop -m geopackage-py/Cargo.toml --no-default-features
+# `--python` names the Python that has QGIS's bindings.
+uv venv --system-site-packages --python /usr/bin/python3
+uv pip install maturin pytest
+uv run --no-project maturin develop --uv -m geopackage-py/Cargo.toml --no-default-features
 
 # Headless tests: every algorithm, through Processing, including a GDAL read
 # of what the export wrote.
-QT_QPA_PLATFORM=offscreen venv/bin/python -m pytest qgis-plugin/tests
+QT_QPA_PLATFORM=offscreen uv run --no-project python -m pytest qgis-plugin/tests
 
 # A plugin zip for this platform.
-venv/bin/maturin build --release -m geopackage-py/Cargo.toml \
+uv run --no-project maturin build --release -m geopackage-py/Cargo.toml \
     --no-default-features --auditwheel skip -o dist
-venv/bin/python scripts/package_qgis_plugin.py dist/*.whl
+uv run --no-project scripts/package_qgis_plugin.py dist/*.whl
 ```
+
+With pip in place of uv, make and activate the environment with
+`python3 -m venv --system-site-packages .venv`, install with `pip install
+maturin pytest`, and run each command without `uv run --no-project` and
+`--uv`.
 
 **One SQLite.** On Linux and macOS, the module and the native provider link
 the SQLite that QGIS has loaded, which GDAL and QGIS's Python share. Two

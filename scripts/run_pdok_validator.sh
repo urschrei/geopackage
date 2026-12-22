@@ -12,9 +12,10 @@
 #   1. A local `geopackage-validator` CLI on PATH (pip package
 #      `pdok-geopackage-validator`, needs the osgeo/GDAL Python bindings,
 #      trivial when system GDAL is installed:
-#        python3 -m venv --system-site-packages env
-#        env/bin/pip install pdok-geopackage-validator numpy
-#      then env/bin/geopackage-validator ...).
+#        uv venv --system-site-packages --python /usr/bin/python3 env
+#        uv pip install --python env pdok-geopackage-validator numpy
+#      (with pip: python3 -m venv --system-site-packages env, then
+#      env/bin/pip install), then env/bin/geopackage-validator ...).
 #   2. The Docker image `pdok/geopackage-validator` (needs a running daemon).
 #
 # Usage: scripts/run_pdok_validator.sh <file.gpkg>
