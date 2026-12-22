@@ -4,6 +4,7 @@ pyogrio where they are installed."""
 import json
 import sqlite3
 import struct
+import time
 
 import pygpkg as g
 import pytest
@@ -337,6 +338,21 @@ def test_pyogrio_reads_what_write_arrow_wrote(new, frame):
 def test_geoarrow_points_are_rejected_with_advice(new, frame):
     with pytest.raises(ValueError, match="WKB"):
         new.write_arrow("frame", frame.to_arrow(geometry_encoding="geoarrow"))
+
+
+def test_write_arrow_can_read_from_the_same_file(new):
+    """More rows than the reader's queue and SQLite's page cache have room for."""
+    n = 40_000
+    points = [point(i, i) for i in range(n)]
+    source = new.write_arrow("a", table_of(points, s=["x" * 100] * n))
+    empty = new.create_layer("c", "POINT", 4326, [("s", "TEXT")])
+    started = time.monotonic()
+    copy = new.write_arrow("b", source.read_arrow(threads=1, batch_size=500))
+    assert copy.count() == n
+    assert len(empty.write_arrow(source.read_arrow(threads=1, batch_size=500))) == n
+    # Less than one busy timeout, which is 5 seconds.
+    assert time.monotonic() - started < 5
+    assert errors(new) == []
 
 
 @pytest.mark.parametrize("version", ["WKT1_GDAL", "WKT2_2019"])

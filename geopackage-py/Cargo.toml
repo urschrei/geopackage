@@ -96,4 +96,5 @@ pyo3 = { version = "0.30", features = ["abi3-py39"] }
 # Imports Arrow data from Python. Without its default feature, which requires
 # the buffer protocol and so an abi3 floor of 3.11.
 pyo3-arrow = { version = "0.21", default-features = false, optional = true }
+rusqlite.workspace = true
 serde_json = { workspace = true, optional = true }

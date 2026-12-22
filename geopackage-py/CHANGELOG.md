@@ -24,11 +24,19 @@ for the QGIS plugin, as `geopackage_rs`.
 
 ### Changed
 
+- `Layer.insert` writes all of its rows in one transaction, and builds the
+  spatial index of a large insert in bulk. It committed every 10,000 rows, and
+  updated the index for each row. Give `batch` to commit every `batch` rows.
+- The iterable given to `Layer.insert` must not use the same `GeoPackage`
+  object, which raises `GeoPackageError`.
 - `DATETIME` text in the common ISO 8601 forms, such as GDAL and GeoPandas
   write, is read by default. It required `lenient=True`.
 
 ### Fixed
 
+- A large `Layer.insert` whose rows come from a layer of the same file no
+  longer stalls: it waited for the lock timeout each time SQLite's page cache
+  was full.
 - `GeoPackage.is_open` releases the GIL while it waits for another thread's
   call. The two threads could wait for each other.
 - `Layer.features` raises `GeoPackageError` if its reader thread stops before

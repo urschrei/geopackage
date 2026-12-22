@@ -2,18 +2,19 @@
 
 use geopackage::core::gpb;
 use geopackage::{
-    BoundingBox, ConversionOptions, GeoPackage, GeometryColumn, Layer, SpatialIndexStatus, Value,
-    ValueRef,
+    BoundingBox, ConversionOptions, GeoPackage, GeometryColumn, Layer, NewFeature,
+    SpatialIndexStatus, Value, ValueRef,
 };
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyTuple};
+use pyo3::types::{PyDict, PyIterator, PyTuple};
 
 use crate::PyGpkgResult;
 use crate::convert::{py_to_value, py_to_values};
 use crate::ewkb::{IsoWkb, to_iso};
 use crate::features::{LayerQuery, PyFeatureIterator};
 use crate::gpkg::{PyExtension, PyGeoPackage, conversion_options, lookup_error, zm_name};
+use crate::transaction::in_transaction;
 
 /// A value column: every column except the primary key and the geometry.
 #[pyclass(name = "Field", module = "pygpkg", frozen, get_all)]
@@ -153,11 +154,20 @@ impl PyLayer {
         py: Python<'_>,
         f: impl FnOnce(Layer<'_>) -> geopackage::Result<R> + Send,
     ) -> PyGpkgResult<R> {
+        self.with_gpkg(py, |_gpkg, layer| f(layer))
+    }
+
+    /// As [`Self::with`], for a closure that also uses the `GeoPackage`.
+    pub(crate) fn with_gpkg<R: Send>(
+        &self,
+        py: Python<'_>,
+        f: impl FnOnce(&GeoPackage, Layer<'_>) -> geopackage::Result<R> + Send,
+    ) -> PyGpkgResult<R> {
         let (name, attributes) = (self.name.as_str(), self.attributes);
         let conversion = conversion_options();
         self.gpkg
             .get()
-            .with(py, |g| f(open_layer(g, name, attributes, conversion)?))
+            .with(py, |g| f(g, open_layer(g, name, attributes, conversion)?))
     }
 }
 
@@ -172,6 +182,28 @@ impl PyLayer {
             .filter(|srs| srs.organization.eq_ignore_ascii_case("EPSG"))
             .map(|srs| srs.organization_coordsys_id);
         Ok(Srids { srs_id, epsg })
+    }
+
+    /// Writes up to `limit` of `rows` in one transaction. Returns their feature
+    /// ids, and whether `rows` has ended.
+    fn insert_transaction(
+        &self,
+        py: Python<'_>,
+        rows: &Py<PyIterator>,
+        srids: &Srids,
+        limit: usize,
+    ) -> PyGpkgResult<(Vec<i64>, bool)> {
+        self.with_gpkg(py, |g, layer| {
+            // The layer's own transaction becomes part of this one.
+            in_transaction(g, || {
+                let mut source = RowSource::new(rows, srids, limit);
+                let fids = layer.write_all_wkb(source.by_ref(), 0)?;
+                Ok(match source.error {
+                    Some(error) => Err(error),
+                    None => Ok((fids, source.exhausted)),
+                })
+            })
+        })?
     }
 
     /// Checks the arguments that `features` and `read_arrow` share, and
@@ -215,13 +247,6 @@ impl PyLayer {
     }
 }
 
-/// One row to write: `(fid, wkb, values)`, converted while the GIL is held.
-struct NewRow {
-    fid: Option<i64>,
-    wkb: Option<Vec<u8>>,
-    values: Vec<Value>,
-}
-
 /// The SRIDs that extended WKB can have in a layer: 0, which is none, the
 /// layer's `srs_id`, and the EPSG code of its SRS.
 struct Srids {
@@ -247,7 +272,7 @@ impl Srids {
     }
 }
 
-fn new_row(row: &Bound<'_, PyAny>, srids: &Srids) -> PyGpkgResult<NewRow> {
+fn new_row(row: &Bound<'_, PyAny>, srids: &Srids) -> PyGpkgResult<NewFeature<Vec<u8>>> {
     let tuple = row
         .cast::<PyTuple>()
         .map_err(|_not_tuple| PyValueError::new_err("a row is a (fid, wkb, values) tuple"))?;
@@ -255,26 +280,80 @@ fn new_row(row: &Bound<'_, PyAny>, srids: &Srids) -> PyGpkgResult<NewRow> {
         return Err(PyValueError::new_err("a row is a (fid, wkb, values) tuple"));
     }
     let wkb: Option<Vec<u8>> = tuple.get_item(1)?.extract()?;
-    Ok(NewRow {
+    Ok(NewFeature {
         fid: tuple.get_item(0)?.extract()?,
-        wkb: wkb.map(|wkb| srids.iso_wkb(wkb)).transpose()?,
+        geometry: wkb.map(|wkb| srids.iso_wkb(wkb)).transpose()?,
         values: py_to_values(&tuple.get_item(2)?)?,
     })
 }
 
-fn write_rows(layer: &Layer<'_>, rows: &[NewRow]) -> geopackage::Result<Vec<i64>> {
-    let mut writer = layer.writer()?;
-    let mut fids = Vec::with_capacity(rows.len());
-    for row in rows {
-        let values: Vec<ValueRef<'_>> = row.values.iter().map(ValueRef::from).collect();
-        let fid = match &row.wkb {
-            Some(wkb) => writer.insert_wkb(row.fid, wkb, &values)?,
-            None => writer.insert_row(row.fid, &values)?,
-        };
-        fids.push(fid);
+/// Rows that `insert` takes from Python each time it takes the GIL.
+const ROWS_PER_PULL: usize = 1_000;
+
+/// The rows of a Python iterator, for a write that runs without the GIL.
+///
+/// Iteration ends at the limit, at the end of the Python iterator, or at an
+/// error, which the caller must look for in `error`.
+struct RowSource<'a> {
+    rows: &'a Py<PyIterator>,
+    srids: &'a Srids,
+    pulled: std::vec::IntoIter<NewFeature<Vec<u8>>>,
+    /// How many rows can still be pulled.
+    remaining: usize,
+    /// Whether the Python iterator has ended.
+    exhausted: bool,
+    error: Option<PyErr>,
+}
+
+impl<'a> RowSource<'a> {
+    fn new(rows: &'a Py<PyIterator>, srids: &'a Srids, limit: usize) -> Self {
+        Self {
+            rows,
+            srids,
+            pulled: Vec::new().into_iter(),
+            remaining: limit,
+            exhausted: false,
+            error: None,
+        }
     }
-    writer.commit()?;
-    Ok(fids)
+
+    fn pull(&mut self) {
+        let count = self.remaining.min(ROWS_PER_PULL);
+        let mut pulled = Vec::with_capacity(count);
+        Python::attach(|py| {
+            let mut rows = self.rows.bind(py).clone();
+            while pulled.len() < count {
+                match rows.next().map(|row| new_row(&row?, self.srids)) {
+                    Some(Ok(row)) => pulled.push(row),
+                    Some(Err(error)) => {
+                        self.error = Some(error);
+                        return;
+                    }
+                    None => {
+                        self.exhausted = true;
+                        return;
+                    }
+                }
+            }
+        });
+        self.remaining -= pulled.len();
+        self.pulled = pulled.into_iter();
+    }
+}
+
+impl Iterator for RowSource<'_> {
+    type Item = NewFeature<Vec<u8>>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if let Some(row) = self.pulled.next() {
+            return Some(row);
+        }
+        if self.remaining == 0 || self.exhausted || self.error.is_some() {
+            return None;
+        }
+        self.pull();
+        self.pulled.next()
+    }
 }
 
 /// Returns the word that `Layer.spatial_index_status` documents for a status.
@@ -516,34 +595,36 @@ impl PyLayer {
     /// Inserts rows, each a ``(fid, wkb, values)`` tuple, and returns their
     /// feature ids.
     ///
-    /// `fid` is ``None`` to let SQLite assign one. `wkb` is WKB or
-    /// ``None``. Extended WKB, which Shapely and PostGIS write, is converted to
-    /// ISO WKB; raises ``ValueError`` if its SRID is not the layer's. `values`
-    /// follow :attr:`fields`, all of them, and can be NumPy scalars. Rows are
-    /// committed every `batch` rows, so a failure part way leaves the
-    /// batches before it in place.
-    #[pyo3(signature = (rows, *, batch = 10_000))]
+    /// `fid` is ``None`` to let SQLite assign one. `wkb` is WKB or ``None``.
+    /// Extended WKB, which Shapely and PostGIS write, is converted to ISO WKB;
+    /// raises ``ValueError`` if its SRID is not the layer's. `values` follow
+    /// :attr:`fields`, all of them, and can be NumPy scalars.
+    ///
+    /// The insert is one transaction: after an error the layer is as it was.
+    /// Give `batch` to commit every `batch` rows instead, and keep the batches
+    /// before an error. Large inserts are slower with `batch`, because each
+    /// one updates the spatial index.
+    ///
+    /// `rows` can be any iterable. It is read during the write, so an iterator
+    /// must not call this layer or its `GeoPackage`.
+    #[pyo3(signature = (rows, *, batch = None))]
     fn insert(
         &self,
         py: Python<'_>,
         rows: &Bound<'_, PyAny>,
-        batch: usize,
+        batch: Option<usize>,
     ) -> PyGpkgResult<Vec<i64>> {
-        let batch = batch.max(1);
         let srids = self.srids(py)?;
+        let rows = rows.try_iter()?.unbind();
+        let limit = batch.map_or(usize::MAX, |batch| batch.max(1));
         let mut fids = Vec::new();
-        let mut pending = Vec::with_capacity(batch.min(65_536));
-        for row in rows.try_iter()? {
-            pending.push(new_row(&row?, &srids)?);
-            if pending.len() >= batch {
-                fids.extend(self.with(py, |l| write_rows(&l, &pending))?);
-                pending.clear();
+        loop {
+            let (written, exhausted) = self.insert_transaction(py, &rows, &srids, limit)?;
+            fids.extend(written);
+            if exhausted {
+                return Ok(fids);
             }
         }
-        if !pending.is_empty() {
-            fids.extend(self.with(py, |l| write_rows(&l, &pending))?);
-        }
-        Ok(fids)
     }
 
     /// Sets the named columns of row `fid` from a ``{name: value}``

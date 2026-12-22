@@ -34,6 +34,7 @@ mod ewkb;
 mod features;
 mod gpkg;
 mod layer;
+mod transaction;
 
 pyo3::create_exception!(
     _pygpkg,

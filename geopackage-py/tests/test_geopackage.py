@@ -3,6 +3,8 @@
 import datetime
 import sqlite3
 import struct
+import threading
+import time
 import zlib
 
 import pygpkg as g
@@ -560,3 +562,122 @@ def test_extended_wkb_of_every_shapely_type(path, byte_order):
         for flavour in (wkbs(), wkbs(include_srid=True)):
             fids = layer.insert((None, wkb, []) for wkb in flavour)
             assert [layer.get(fid)[1] for fid in fids] == wkbs(flavor="iso")
+
+
+def rows_then_error(count):
+    yield from ((None, point(i, i), [f"p{i}", i, None, None]) for i in range(count))
+    raise RuntimeError("the source failed")
+
+
+# Below and above the size at which the index is built in bulk.
+@pytest.mark.parametrize("count", [50, 25_000])
+def test_a_failed_insert_leaves_the_layer_as_it_was(points, count):
+    layer = points.layer("pts")
+    with pytest.raises(RuntimeError, match="the source failed"):
+        layer.insert(rows_then_error(count))
+    bad = [(None, point(1, 1), ["a", 1, None, None])] * count + [
+        (None, b"bad", [None] * 4)
+    ]
+    with pytest.raises(g.GeoPackageError):
+        layer.insert(bad)
+    assert layer.count() == 100
+    assert layer.spatial_index_status() == "current"
+    assert layer.audit_spatial_index()["consistent"]
+
+
+def test_insert_in_batches_keeps_those_before_an_error(points):
+    layer = points.layer("pts")
+    with pytest.raises(RuntimeError):
+        layer.insert(rows_then_error(2_500), batch=1_000)
+    assert layer.count() == 2_100
+    fids = layer.insert(((None, point(i, i), [None] * 4) for i in range(30)), batch=10)
+    assert fids == list(range(2_101, 2_131))
+    assert layer.audit_spatial_index()["consistent"]
+
+
+def test_a_large_insert_keeps_order_and_indexes_every_row(points):
+    layer = points.layer("pts")
+    count = 25_000
+    fids = layer.insert(
+        (None, point(-i, 0), [str(i), i, None, None]) for i in range(count)
+    )
+    assert fids == list(range(101, 101 + count))
+    assert layer.get(fids[-1])[2][1] == count - 1
+    audit = layer.audit_spatial_index()
+    assert (audit["entries"], audit["consistent"]) == (count + 100, True)
+    assert [f for f in points.validate() if f.severity == "error"] == []
+
+
+def test_insert_of_nothing(points):
+    layer = points.layer("pts")
+    assert layer.insert([]) == []
+    assert layer.insert(iter([]), batch=5) == []
+    assert layer.count() == 100
+
+
+def test_an_insert_source_cannot_use_the_same_object(points):
+    layer = points.layer("pts")
+    with pytest.raises(g.GeoPackageError, match="in use"):
+        layer.insert(
+            (None, point(1, 1), ["a", layer.count(), None, None]) for _ in range(2)
+        )
+    assert layer.count() == 100
+
+
+def test_insert_from_the_rows_of_the_same_layer(points):
+    layer = points.layer("pts")
+    layer.insert((None, wkb, values) for _, wkb, values in layer.features())
+    assert layer.count() == 200
+
+
+def test_other_threads_wait_for_an_insert(points):
+    """`is_open` in one thread, while the source of another runs Python."""
+    layer = points.layer("pts")
+    started, results = threading.Event(), []
+
+    def look():
+        started.wait()
+        results.append(points.is_open)
+
+    def rows():
+        for i in range(3_000):
+            if i == 1_500:
+                started.set()
+                time.sleep(0.1)
+            yield (None, point(i, i), [None] * 4)
+
+    thread = threading.Thread(target=look, daemon=True)
+    thread.start()
+    layer.insert(rows())
+    thread.join(timeout=10)
+    assert results == [True]
+
+
+def test_a_large_insert_can_read_from_the_same_file(points):
+    """More rows than the reader's queue and SQLite's page cache have room for."""
+    source = points.layer("pts")
+    source.insert(
+        (None, point(i, i), ["x" * 100, i, None, None]) for i in range(40_000)
+    )
+    copy = points.create_layer("copy", "POINT", 4326, [("name", "TEXT")])
+    started = time.monotonic()
+    copy.insert((None, wkb, v) for _, wkb, v in source.features(columns=["name"]))
+    assert copy.count() == source.count()
+    # Less than one busy timeout, which is 5 seconds.
+    assert time.monotonic() - started < 5
+
+
+def test_a_write_waits_for_another_connection_and_then_fails(points):
+    # Two objects, and not the sqlite3 module: that is another copy of SQLite,
+    # and two copies in one process do not see each other's locks.
+    def rows():
+        with g.GeoPackage(points.path) as other:
+            started = time.monotonic()
+            with pytest.raises(g.GeoPackageError, match="locked"):
+                other.layer("pts").insert([(None, point(1, 1), [None] * 4)])
+            assert time.monotonic() - started > 4
+        yield (None, point(2, 2), [None] * 4)
+
+    layer = points.layer("pts")
+    layer.insert(rows())
+    assert layer.count() == 101

@@ -37,13 +37,25 @@ enum Message {
 /// Runs the read. Returns early, without error, when the receiver has gone.
 fn read(
     query: &LayerQuery,
-    options: ArrowReadOptions,
+    batch_size: usize,
+    threads: usize,
     tx: &SyncSender<Message>,
 ) -> Result<(), String> {
     let text = |e: geopackage::Error| e.to_string();
     let gpkg = GeoPackage::open_read_only_lenient(&query.path).map_err(text)?;
+    // The crate reads a batch at a time. One transaction makes the batches one
+    // view of the file, and keeps the read lock between them, so that a write
+    // of these rows to the same file cannot lock the read out. The threads of
+    // a parallel read have connections of their own, which this would not
+    // cover, and the crate does not use them in a transaction.
+    let one_thread = threads == 1 || query.bbox.is_some() || query.where_clause.is_some();
+    let transaction = one_thread
+        .then(|| gpkg.connection().unchecked_transaction())
+        .transpose()
+        .map_err(|e| e.to_string())?;
     let layer = query.layer(&gpkg).map_err(text)?;
     let params = query.params();
+    let options = ArrowReadOptions::with_batch_size(batch_size).with_threads(threads);
     let batches = match (query.bbox, &query.where_clause) {
         (None, None) => layer.read_arrow(options),
         (Some(bbox), None) => layer.read_arrow_in(bbox, options),
@@ -60,6 +72,8 @@ fn read(
             return Ok(());
         }
     }
+    // Before the end is sent: the consumer can commit a write after it.
+    drop(transaction);
     drop(tx.send(Message::End));
     Ok(())
 }
@@ -107,13 +121,14 @@ impl PyArrowStream {
     pub(crate) fn start(
         py: Python<'_>,
         query: LayerQuery,
-        options: ArrowReadOptions,
+        batch_size: usize,
+        threads: usize,
     ) -> PyGpkgResult<Self> {
         let (tx, rx) = sync_channel(CHANNEL_DEPTH);
         std::thread::Builder::new()
             .name(format!("gpkg-arrow-{}", query.table))
             .spawn(move || {
-                if let Err(text) = read(&query, options, &tx) {
+                if let Err(text) = read(&query, batch_size, threads, &tx) {
                     // The receiver may have gone; then nobody is waiting for
                     // the error either.
                     drop(tx.send(Message::Error(text)));
@@ -204,7 +219,8 @@ impl PyLayer {
     /// `batch_size` is the most rows in one batch. `threads` is how many
     /// threads read at once: ``0`` chooses up to four, and a read with a
     /// filter uses one. The read has its own connection, so it sees committed
-    /// data only. An error part way through is raised by the consumer.
+    /// data only. A read with one thread sees the file as it was when the read
+    /// started. An error part way through is raised by the consumer.
     #[pyo3(signature = (
         bbox = None, r#where = None, params = None, columns = None, *,
         geometry = true, batch_size = 65_536, threads = 0,
@@ -225,7 +241,6 @@ impl PyLayer {
         threads: usize,
     ) -> PyGpkgResult<PyArrowStream> {
         let query = self.query(bbox, r#where, params, columns, geometry)?;
-        let options = ArrowReadOptions::with_batch_size(batch_size).with_threads(threads);
-        PyArrowStream::start(py, query, options)
+        PyArrowStream::start(py, query, batch_size, threads)
     }
 }

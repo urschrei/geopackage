@@ -11,6 +11,9 @@ __version__: str
 
 Value: TypeAlias = Union[None, bool, int, float, str, bytes, datetime.date, datetime.datetime]
 Bounds: TypeAlias = tuple[float, float, float, float]
+# What a write or a query parameter accepts: a `Value`, a NumPy scalar,
+# `pandas.NA` or `pandas.NaT`.
+InputValue: TypeAlias = Any
 Row: TypeAlias = tuple[int, Optional[bytes], list[Value]]
 ZmFlag: TypeAlias = Union[Literal["prohibited", "mandatory", "optional"], int]
 
@@ -99,7 +102,7 @@ class Layer:
         self,
         bbox: Optional[Bounds] = None,
         where: Optional[str] = None,
-        params: Optional[Sequence[Value]] = None,
+        params: Optional[Sequence[InputValue]] = None,
         columns: Optional[Sequence[str]] = None,
         *,
         geometry: bool = True,
@@ -109,7 +112,7 @@ class Layer:
         self,
         bbox: Optional[Bounds] = None,
         where: Optional[str] = None,
-        params: Optional[Sequence[Value]] = None,
+        params: Optional[Sequence[InputValue]] = None,
         columns: Optional[Sequence[str]] = None,
         *,
         geometry: bool = True,
@@ -119,12 +122,12 @@ class Layer:
     def get(self, fid: int) -> Optional[Row]: ...
     def insert(
         self,
-        rows: Iterable[tuple[Optional[int], Optional[bytes], Sequence[Value]]],
+        rows: Iterable[tuple[Optional[int], Optional[bytes], Sequence[InputValue]]],
         *,
-        batch: int = 10000,
+        batch: Optional[int] = None,
     ) -> list[int]: ...
     def write_arrow(self, data: ArrowData) -> list[int]: ...
-    def update_attributes(self, fid: int, values: Mapping[str, Value]) -> bool: ...
+    def update_attributes(self, fid: int, values: Mapping[str, InputValue]) -> bool: ...
     def update_geometry(self, fid: int, wkb: bytes) -> bool: ...
     def delete(self, fids: Sequence[int]) -> int: ...
 

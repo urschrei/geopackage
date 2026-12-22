@@ -24,6 +24,7 @@ use serde_json::Value;
 use crate::PyGpkgResult;
 use crate::gpkg::{PyGeoPackage, parse_geometry_type};
 use crate::layer::PyLayer;
+use crate::transaction::in_transaction;
 
 const EXTENSION_NAME: &str = "ARROW:extension:name";
 const EXTENSION_METADATA: &str = "ARROW:extension:metadata";
@@ -313,8 +314,12 @@ impl PyGeoPackage {
     /// The default, ``"GEOMETRY"``, accepts all types. The layer's Z and M
     /// flags follow the data.
     ///
-    /// The data must not read from this file: write a stream from one of its
-    /// layers through ``pyarrow.table`` first.
+    /// `data` is read during the write, so a stream that runs Python code must
+    /// not call this `GeoPackage`.
+    ///
+    /// To copy from a layer of the same file, give :meth:`Layer.read_arrow`
+    /// ``threads=1``. The write locks out the connections that a read with more
+    /// threads opens later, which is an error.
     #[pyo3(signature = (
         name, data, *, geometry_type = "GEOMETRY", srs_id = None,
         spatial_index = true, primary_key = None,
@@ -338,43 +343,41 @@ impl PyGeoPackage {
         let is_attributes = input.geometry.is_none();
         let table = name.clone();
         slf.get().with(slf.py(), move |g| {
-            let connection = g.connection();
-            // Rolls back when dropped, which each `?` below does.
-            let transaction = connection.unchecked_transaction()?;
-            let mut builder = TableSchemaBuilder::new(table.clone()).spatial_index(spatial_index);
-            if let Some(key) = primary_key {
-                builder = builder.primary_key(key);
-            }
-            builder = builder.from_arrow_schema(&input.schema())?;
-            let Some(column) = input.geometry.clone() else {
-                let layer = g.create_attributes_table(&builder)?;
-                layer.write_arrow(input.batches(Arc::default()), 0)?;
-                transaction.commit()?;
-                return Ok(());
-            };
-            let srs_id = match (srs_id, &input.crs) {
-                (Some(id), _) => id,
-                (None, DataCrs::Epsg(code)) => epsg_srs_id(g, *code)?,
-                (None, DataCrs::Missing | DataCrs::Other) => 0,
-            };
-            // The flags are not known until the rows are written.
-            builder = builder.geometry(
-                GeometrySpec::new(geometry_type, srs_id)
-                    .column_name(column)
-                    .z(ZmFlag::Optional)
-                    .m(ZmFlag::Optional),
-            );
-            let layer = g.create_layer(&builder)?;
-            let dimensions = Arc::new(Dimensions::default());
-            layer.write_arrow(input.batches(Arc::clone(&dimensions)), 0)?;
-            let (z, m) = dimensions.codes();
-            connection.execute(
-                "UPDATE gpkg_geometry_columns SET z = ?1, m = ?2 WHERE table_name = ?3",
-                (z, m, &table),
-            )?;
-            transaction.commit()?;
-            Ok(())
-        })?;
+            in_transaction::<_, PyErr>(g, || {
+                let mut builder =
+                    TableSchemaBuilder::new(table.clone()).spatial_index(spatial_index);
+                if let Some(key) = primary_key {
+                    builder = builder.primary_key(key);
+                }
+                builder = builder.from_arrow_schema(&input.schema())?;
+                let Some(column) = input.geometry.clone() else {
+                    let layer = g.create_attributes_table(&builder)?;
+                    layer.write_arrow(input.batches(Arc::default()), 0)?;
+                    return Ok(Ok(()));
+                };
+                let srs_id = match (srs_id, &input.crs) {
+                    (Some(id), _) => id,
+                    (None, DataCrs::Epsg(code)) => epsg_srs_id(g, *code)?,
+                    (None, DataCrs::Missing | DataCrs::Other) => 0,
+                };
+                // The flags are not known until the rows are written.
+                builder = builder.geometry(
+                    GeometrySpec::new(geometry_type, srs_id)
+                        .column_name(column)
+                        .z(ZmFlag::Optional)
+                        .m(ZmFlag::Optional),
+                );
+                let layer = g.create_layer(&builder)?;
+                let dimensions = Arc::new(Dimensions::default());
+                layer.write_arrow(input.batches(Arc::clone(&dimensions)), 0)?;
+                let (z, m) = dimensions.codes();
+                g.connection().execute(
+                    "UPDATE gpkg_geometry_columns SET z = ?1, m = ?2 WHERE table_name = ?3",
+                    (z, m, &table),
+                )?;
+                Ok(Ok(()))
+            })
+        })??;
         PyLayer::resolve(slf, &name, is_attributes)
     }
 }
@@ -408,8 +411,10 @@ impl PyLayer {
             }
             input = input.name_geometry(&geometry.column_name);
         }
-        self.with(py, move |layer| {
-            layer.write_arrow(input.batches(Arc::default()), 0)
-        })
+        self.with_gpkg(py, move |g, layer| {
+            in_transaction(g, || {
+                layer.write_arrow(input.batches(Arc::default()), 0).map(Ok)
+            })
+        })?
     }
 }
