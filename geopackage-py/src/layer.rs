@@ -15,7 +15,7 @@ use crate::features::{FeatureQuery, PyFeatureIterator};
 use crate::gpkg::{PyExtension, PyGeoPackage, lookup_error, zm_name};
 
 /// A value column: every column except the primary key and the geometry.
-#[pyclass(name = "Field", module = "geopackage_rs", frozen, get_all)]
+#[pyclass(name = "Field", module = "pygpkg", frozen, get_all)]
 #[derive(Clone)]
 pub struct PyField {
     /// The column name.
@@ -40,7 +40,7 @@ impl PyField {
 }
 
 /// A row of ``gpkg_geometry_columns``.
-#[pyclass(name = "GeometryColumn", module = "geopackage_rs", frozen, get_all)]
+#[pyclass(name = "GeometryColumn", module = "pygpkg", frozen, get_all)]
 #[derive(Clone)]
 pub struct PyGeometryColumn {
     /// The geometry column's name.
@@ -70,7 +70,7 @@ impl PyGeometryColumn {
 ///
 /// The schema is read once, when the object is made; a column added to the
 /// table afterwards is not seen until the layer is looked up again.
-#[pyclass(name = "Layer", module = "geopackage_rs", frozen)]
+#[pyclass(name = "Layer", module = "pygpkg", frozen)]
 pub struct PyLayer {
     gpkg: Py<PyGeoPackage>,
     name: String,

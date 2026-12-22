@@ -4,7 +4,7 @@
     scripts/host_sqlite.py [--github-env]
     scripts/host_sqlite.py --check LIBRARY|WHEEL [LIBRARY|WHEEL ...]
 
-For the QGIS plugin's native parts on Linux and macOS: `geopackage_rs`
+For the QGIS plugin's native parts on Linux and macOS: `pygpkg`
 (built with `--no-default-features`) and the native provider. A process
 with two copies of SQLite loses its locks: one copy does not see the locks
 that the other holds, and closing a file in one copy releases the locks
@@ -23,7 +23,7 @@ so that pkg-config does not select another SQLite.
 
 The script prints the settings as `NAME=value` lines, or with `--github-env`
 appends them to the file that `$GITHUB_ENV` names. `--check` fails unless
-each library given, or the module in each `geopackage_rs` wheel given, links
+each library given, or the module in each `pygpkg` wheel given, links
 the host's SQLite. Windows needs none: there
 the parts keep their own SQLite, because Windows keeps a lock for each file
 handle, and a copy in the same process sees it.
@@ -122,16 +122,15 @@ def check(library, label=None):
 
 
 def check_wheel(wheel):
-    """Checks the compiled module in a `geopackage_rs` wheel."""
+    """Checks the compiled module in a `pygpkg` wheel."""
     with zipfile.ZipFile(wheel) as source, tempfile.TemporaryDirectory() as out:
         modules = [
             name
             for name in source.namelist()
-            if name.startswith("geopackage_rs/_geopackage_rs")
-            and name.endswith((".so", ".pyd"))
+            if name.startswith("pygpkg/_pygpkg") and name.endswith((".so", ".pyd"))
         ]
         if not modules:
-            sys.exit(f"{wheel}: no compiled geopackage_rs module inside")
+            sys.exit(f"{wheel}: no compiled pygpkg module inside")
         for name in modules:
             check(source.extract(name, out), f"{wheel}: {name}")
 

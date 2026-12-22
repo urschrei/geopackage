@@ -3,7 +3,7 @@
 A thin layer over the Rust ``geopackage`` crate. Start from
 :class:`GeoPackage`::
 
-    from geopackage_rs import GeoPackage
+    from pygpkg import GeoPackage
 
     with GeoPackage("roads.gpkg", read_only=True) as gpkg:
         layer = gpkg.layer("roads")
@@ -11,7 +11,7 @@ A thin layer over the Rust ``geopackage`` crate. Start from
             ...
 """
 
-from ._geopackage_rs import (
+from ._pygpkg import (
     Coverage,
     Extension,
     FeatureIterator,

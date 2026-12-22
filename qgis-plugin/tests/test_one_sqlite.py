@@ -10,10 +10,9 @@ import sqlite3
 import subprocess
 import sys
 
+import pygpkg as g
 import pytest
 from helpers import point, points_gpkg
-
-import geopackage_rs as g
 
 WRITE = "INSERT INTO gpkg_extensions VALUES (NULL, NULL, 'x_probe', 'x', 'read-write')"
 OTHER_PROCESS = f"""

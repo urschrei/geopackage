@@ -1,4 +1,4 @@
-"""Which ``geopackage_rs`` the plugin loads.
+"""Which ``pygpkg`` the plugin loads.
 
 Each case runs in a subprocess, since a process imports the module once. The
 modules are stand-ins: only where they come from matters.
@@ -22,7 +22,7 @@ print(native.LOAD_ERROR)
 
 
 def write_module(directory, origin):
-    package = directory / "geopackage_rs"
+    package = directory / "pygpkg"
     package.mkdir(parents=True)
     (package / "__init__.py").write_text(f"ORIGIN = {origin!r}\n")
 
@@ -33,7 +33,7 @@ def platform_tag(plugin):
 
 
 def run(code, *paths):
-    # `-S` leaves out site-packages, and with it an installed geopackage_rs.
+    # `-S` leaves out site-packages, and with it an installed pygpkg.
     result = subprocess.run(
         [sys.executable, "-S", "-c", code, *map(str, paths)],
         capture_output=True,

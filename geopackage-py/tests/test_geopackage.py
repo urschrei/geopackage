@@ -1,11 +1,11 @@
-"""Tests for the geopackage_rs bindings, run against the built module."""
+"""Tests for the pygpkg bindings, run against the built module."""
 
 import datetime
 import sqlite3
 import struct
 import zlib
 
-import geopackage_rs as g
+import pygpkg as g
 import pytest
 
 

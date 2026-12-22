@@ -10,7 +10,7 @@ use crate::PyGpkgResult;
 use crate::gpkg::{PyGeoPackage, lookup_error};
 
 /// One zoom level of a coverage's tile matrix.
-#[pyclass(name = "TileMatrix", module = "geopackage_rs", frozen, get_all)]
+#[pyclass(name = "TileMatrix", module = "pygpkg", frozen, get_all)]
 #[derive(Clone)]
 pub struct PyTileMatrix {
     /// The zoom level.
@@ -62,7 +62,7 @@ impl PyTileMatrix {
 ///
 /// Values are samples after the tile's scale and offset; ``None`` stands for
 /// no value (``data_null``, NaN, or a tile the coverage does not store).
-#[pyclass(name = "Coverage", module = "geopackage_rs", frozen)]
+#[pyclass(name = "Coverage", module = "pygpkg", frozen)]
 pub struct PyCoverage {
     gpkg: Py<PyGeoPackage>,
     name: String,

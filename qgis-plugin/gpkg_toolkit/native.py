@@ -1,8 +1,8 @@
-"""Loads the ``geopackage_rs`` native module.
+"""Loads the ``pygpkg`` native module.
 
 A plugin cannot ``pip install``, so the module ships inside it: the packaging
 script unpacks one abi3 wheel per platform into ``ext-libs/<platform tag>``.
-That copy takes precedence over an installed ``geopackage_rs``: on Linux and
+That copy takes precedence over an installed ``pygpkg``: on Linux and
 macOS it links QGIS's SQLite, where a wheel from PyPI has a SQLite of its own,
 which does not see QGIS's locks. A development environment without
 ``ext-libs`` uses the installed module.
@@ -32,12 +32,12 @@ def _load():
     if os.path.isdir(candidate) and candidate not in sys.path:
         sys.path.insert(0, candidate)
     try:
-        import geopackage_rs
+        import pygpkg
 
-        return geopackage_rs, None
+        return pygpkg, None
     except ImportError as error:
         return None, (
-            f"The geopackage_rs native module is not available for this "
+            f"The pygpkg native module is not available for this "
             f"platform ({_platform_tag()}): {error}. Install the plugin "
             f"from its plugin repository or its release zip, which have a "
             f"module for each supported platform."

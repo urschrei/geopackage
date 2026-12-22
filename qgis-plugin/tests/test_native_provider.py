@@ -66,8 +66,8 @@ def test_a_release_has_no_development_build(monkeypatch, tmp_path):
 
 def test_the_development_build_record_is_read(monkeypatch, tmp_path):
     monkeypatch.setattr(native, "EXT_LIBS", str(tmp_path))
-    (tmp_path / "BUILD").write_text("geopackage_rs: built from abc\n", encoding="utf-8")
-    assert native.development_build() == "geopackage_rs: built from abc"
+    (tmp_path / "BUILD").write_text("pygpkg: built from abc\n", encoding="utf-8")
+    assert native.development_build() == "pygpkg: built from abc"
 
 
 def test_each_startup_message_is_logged_once(monkeypatch, tmp_path):

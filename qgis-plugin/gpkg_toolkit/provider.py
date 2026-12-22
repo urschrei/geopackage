@@ -10,7 +10,7 @@ from . import native
 
 def plugin_version():
     """The plugin's version, from ``metadata.txt``. It is independent of
-    the version of the bundled ``geopackage_rs`` module."""
+    the version of the bundled ``pygpkg`` module."""
     metadata = configparser.ConfigParser(interpolation=None)
     metadata.read(
         os.path.join(os.path.dirname(__file__), "metadata.txt"), encoding="utf-8"

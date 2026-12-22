@@ -13,6 +13,11 @@ shows.
 
 ## [Unreleased]
 
+### Changed
+
+- The plugin's Python module is named `pygpkg`. It was `geopackage_rs`. The
+  data provider is still `geopackage_rs`, so saved projects open as before.
+
 ### Fixed
 
 - The plugin loads its own copy of the native module when the module is also

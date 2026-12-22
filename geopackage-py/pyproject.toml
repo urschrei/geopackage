@@ -3,7 +3,7 @@ requires = ["maturin>=1.9,<2"]
 build-backend = "maturin"
 
 [project]
-name = "geopackage-rs"
+name = "pygpkg"
 description = "Read, write, validate and repair OGC GeoPackage files, through the Rust geopackage crate"
 readme = "README.md"
 requires-python = ">=3.9"
@@ -24,7 +24,7 @@ Repository = "https://github.com/urschrei/geopackage"
 
 [tool.maturin]
 python-source = "python"
-module-name = "geopackage_rs._geopackage_rs"
+module-name = "pygpkg._pygpkg"
 # As in the workspace's `.cargo/config.toml`, which gives the reasons and which
 # a source distribution does not include. `LIBSQLITE3_FLAGS` in the environment
 # replaces this value.

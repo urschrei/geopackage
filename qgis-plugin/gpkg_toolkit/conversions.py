@@ -1,4 +1,4 @@
-"""Translation between QGIS objects and geopackage_rs values."""
+"""Translation between QGIS objects and pygpkg values."""
 
 import datetime
 import json
@@ -81,7 +81,7 @@ def _is_null(value):
 
 
 def to_value(value):
-    """A QGIS attribute value as a geopackage_rs value."""
+    """A QGIS attribute value as a pygpkg value."""
     if _is_null(value):
         return None
     if isinstance(value, (bool, int, float, str, bytes, datetime.date)):
@@ -104,7 +104,7 @@ def to_value(value):
 
 
 def from_value(value):
-    """A geopackage_rs value as a QGIS attribute value.
+    """A pygpkg value as a QGIS attribute value.
 
     Dates and datetimes become ``QDate`` and ``QDateTime`` explicitly, with
     the time zone kept, rather than relying on how sip converts a Python
@@ -127,7 +127,7 @@ def from_value(value):
 
 
 def wkb_type(geometry_column):
-    """The QGIS WKB type for a geopackage_rs ``GeometryColumn``."""
+    """The QGIS WKB type for a pygpkg ``GeometryColumn``."""
     name = geometry_column.geometry_type.title().replace("string", "String")
     # GeoPackage spells the abstract supertype GEOMETRY; QGIS calls it Unknown.
     name = {
@@ -150,7 +150,7 @@ def wkb_type(geometry_column):
 
 
 def crs_for_srs(srs):
-    """A ``QgsCoordinateReferenceSystem`` for a geopackage_rs ``Srs``, or an
+    """A ``QgsCoordinateReferenceSystem`` for a pygpkg ``Srs``, or an
     invalid one for an undefined SRS."""
     if srs is None:
         return QgsCoordinateReferenceSystem()

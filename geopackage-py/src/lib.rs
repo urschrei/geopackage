@@ -1,6 +1,6 @@
 //! Python bindings for the `geopackage` crate.
 //!
-//! The native module is `geopackage_rs._geopackage_rs`; the `geopackage_rs`
+//! The native module is `pygpkg._pygpkg`; the `pygpkg`
 //! package in `python/` re-exports it with type stubs. The surface is
 //! deliberately the one a QGIS plugin needs: open and create, layer schemas,
 //! streaming feature reads, batched writes, validation, spatial index
@@ -30,7 +30,7 @@ mod gpkg;
 mod layer;
 
 pyo3::create_exception!(
-    _geopackage_rs,
+    _pygpkg,
     GeoPackageError,
     pyo3::exceptions::PyException,
     "An error reported by the geopackage crate."
@@ -56,7 +56,7 @@ impl<T, E: std::fmt::Display> IntoPyResult<T> for Result<T, E> {
 }
 
 #[pymodule]
-fn _geopackage_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
+fn _pygpkg(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("GeoPackageError", m.py().get_type::<GeoPackageError>())?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     m.add_class::<gpkg::PyGeoPackage>()?;

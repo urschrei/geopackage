@@ -3,8 +3,8 @@
 
     scripts/package_qgis_plugin.py WHEEL [WHEEL ...] [--native DIR] [--out DIR]
 
-Each WHEEL is a geopackage-rs abi3 wheel (from `maturin build`). Its
-`geopackage_rs` package is unpacked into `gpkg_toolkit/ext-libs/<tag>/`, where
+Each WHEEL is a pygpkg abi3 wheel (from `maturin build`). Its
+`pygpkg` package is unpacked into `gpkg_toolkit/ext-libs/<tag>/`, where
 `gpkg_toolkit/native.py` looks for it, with `<tag>` derived from the wheel's
 platform tag. The result is `<out>/gpkg_toolkit-<version>.zip`, which installs
 through QGIS's "Install from ZIP". The plugin's version is the one in
@@ -153,10 +153,10 @@ def main():
                 members = [
                     n
                     for n in source.namelist()
-                    if n.startswith("geopackage_rs/") and "__pycache__" not in n
+                    if n.startswith("pygpkg/") and "__pycache__" not in n
                 ]
                 if not members:
-                    sys.exit(f"{wheel}: no geopackage_rs package inside")
+                    sys.exit(f"{wheel}: no pygpkg package inside")
                 for name in members:
                     destination = f"gpkg_toolkit/ext-libs/{platform}/{name}"
                     out.writestr(destination, source.read(name))

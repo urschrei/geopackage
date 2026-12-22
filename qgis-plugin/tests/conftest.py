@@ -1,6 +1,6 @@
 """Headless QGIS for the plugin tests.
 
-Run with a Python that can import both ``qgis`` and ``geopackage_rs``:
+Run with a Python that can import both ``qgis`` and ``pygpkg``:
 
     QT_QPA_PLATFORM=offscreen python -m pytest qgis-plugin/tests
 """
