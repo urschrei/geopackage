@@ -13,7 +13,9 @@ use crate::PyGpkgResult;
 use crate::convert::{py_to_value, py_to_values};
 use crate::ewkb::{IsoWkb, to_iso};
 use crate::features::{LayerQuery, PyFeatureIterator};
-use crate::gpkg::{PyExtension, PyGeoPackage, conversion_options, lookup_error, zm_name};
+use crate::gpkg::{
+    PyExtension, PyGeoPackage, conversion_options, epsg_code, lookup_error, zm_name,
+};
 use crate::transaction::in_transaction;
 
 /// A value column: every column except the primary key and the geometry.
@@ -178,10 +180,10 @@ impl PyLayer {
     fn srids(&self, py: Python<'_>) -> PyGpkgResult<Srids> {
         let srs_id = self.geometry.as_ref().map_or(0, |g| g.srs_id);
         let srs = self.gpkg.get().with(py, |g| g.srs(srs_id))?;
-        let epsg = srs
-            .filter(|srs| srs.organization.eq_ignore_ascii_case("EPSG"))
-            .map(|srs| srs.organization_coordsys_id);
-        Ok(Srids { srs_id, epsg })
+        Ok(Srids {
+            srs_id,
+            epsg: srs.as_ref().and_then(epsg_code),
+        })
     }
 
     /// Writes up to `limit` of `rows` in one transaction. Returns their feature
@@ -259,13 +261,15 @@ impl Srids {
     /// layer's.
     fn iso_wkb(&self, wkb: Vec<u8>) -> PyGpkgResult<Vec<u8>> {
         let IsoWkb { wkb, srid } = to_iso(wkb);
-        let is = |id: i32| srid.is_some_and(|srid| i64::from(srid) == i64::from(id));
-        if srid.is_none() || is(0) || is(self.srs_id) || self.epsg.is_some_and(is) {
+        let Some(srid) = srid else {
+            return Ok(wkb);
+        };
+        let is = |id: i32| i64::from(srid) == i64::from(id);
+        if is(0) || is(self.srs_id) || self.epsg.is_some_and(is) {
             Ok(wkb)
         } else {
             Err(PyValueError::new_err(format!(
-                "the geometry's SRID is {}, and the layer's srs_id is {}",
-                srid.unwrap_or_default(),
+                "the geometry's SRID is {srid}, and the layer's srs_id is {}",
                 self.srs_id
             )))
         }
