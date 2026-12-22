@@ -17,6 +17,8 @@ for the QGIS plugin, as `geopackage_rs`.
   `GeoPackage.write_arrow` and `Layer.write_arrow` write Arrow data, for
   GeoPandas, PyArrow and other libraries with the Arrow PyCapsule interface.
 
+- The type stubs have docstrings, which editors show. The book has a Python
+  guide and a reference.
 - `Layer.insert`, `update_attributes`, `update_geometry` and query parameters
   accept NumPy scalars, and `pandas.NA` and `NaT` as `NULL`.
 - `Layer.insert` and `Layer.update_geometry` accept extended WKB, which

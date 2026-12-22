@@ -20,6 +20,7 @@ classifiers = [
 dynamic = ["version"]
 
 [project.urls]
+Documentation = "https://urschrei.github.io/geopackage/python-reference.html"
 Repository = "https://github.com/urschrei/geopackage"
 
 [tool.maturin]
