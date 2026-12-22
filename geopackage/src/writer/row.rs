@@ -1,5 +1,6 @@
 use geo_traits::GeometryTrait;
 
+use crate::value::value_to_bind;
 use crate::{Result, Value};
 
 use super::feature_writer::FeatureWriter;
@@ -61,6 +62,26 @@ pub(crate) trait WritableRow {
     /// the XY envelope of its geometry, or `None` when it has no indexable
     /// geometry.
     fn write(self, writer: &mut FeatureWriter<'_>) -> Result<(i64, Option<[f64; 4]>)>;
+}
+
+/// A row whose geometry is ISO WKB, for [`crate::Layer::write_all_wkb`].
+pub(super) struct WkbRow<W>(pub(super) NewFeature<W>);
+
+impl<W: AsRef<[u8]>> WritableRow for WkbRow<W> {
+    fn write(self, writer: &mut FeatureWriter<'_>) -> Result<(i64, Option<[f64; 4]>)> {
+        let Self(NewFeature {
+            fid,
+            geometry,
+            values,
+        }) = self;
+        match geometry {
+            Some(wkb) => {
+                let binds: Vec<_> = values.iter().map(value_to_bind).collect();
+                writer.insert_wkb_bound(fid, wkb.as_ref(), &binds)
+            }
+            None => writer.insert_row_owned(fid, &values).map(|fid| (fid, None)),
+        }
+    }
 }
 
 impl<G: GeometryTrait<T = f64>> WritableRow for NewFeature<G> {

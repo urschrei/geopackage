@@ -401,7 +401,6 @@ impl<'conn> FeatureWriter<'conn> {
     ///
     /// As [`Self::insert_returning_envelope`], plus [`Error::Core`] if the bytes
     /// are not a geometry the `wkb` reader accepts.
-    #[cfg(feature = "arrow")]
     #[hotpath::measure(label = "FeatureWriter::insert_wkb_bound")]
     pub(crate) fn insert_wkb_bound(
         &mut self,
@@ -1213,7 +1212,6 @@ fn build_partial_update_sql(shape: &Shape<'_>, columns: &[(&str, CellRef<'_>)]) 
 /// to build the statement's parameter list would copy every owned cell, which
 /// is the copy those bindings exist to avoid. An owned binding is therefore
 /// re-borrowed rather than duplicated.
-#[cfg(feature = "arrow")]
 fn borrow_bind<'a>(bind: &'a ToSqlOutput<'_>) -> ToSqlOutput<'a> {
     match bind {
         ToSqlOutput::Borrowed(value) => ToSqlOutput::Borrowed(*value),
