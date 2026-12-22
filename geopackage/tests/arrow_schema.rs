@@ -8,7 +8,7 @@
 
 use arrow_schema::{DataType, TimeUnit};
 use geopackage::core::types::{ColumnType, GeometryType};
-use geopackage::{ColumnSpec, GeoPackage, GeometrySpec, TableSchemaBuilder};
+use geopackage::{ColumnSpec, GeoPackage, GeometrySpec, Srs, TableSchemaBuilder};
 
 /// A feature layer carrying one column per spec type, plus a column whose
 /// declared type is outside the vocabulary.
@@ -154,4 +154,65 @@ fn field_order_matches_the_table() {
         arrow, table,
         "the geometry column stays where the table puts it"
     );
+}
+
+/// The CRS metadata of a layer whose SRS is `srs`.
+fn crs_metadata_for(srs: &Srs) -> serde_json::Value {
+    let dir = tempfile::tempdir().unwrap();
+    let gpkg = GeoPackage::create(dir.path().join("c.gpkg")).unwrap();
+    assert!(gpkg.add_srs(srs).unwrap());
+    gpkg.create_layer(
+        &TableSchemaBuilder::new("pts")
+            .geometry(GeometrySpec::new(GeometryType::Point, srs.srs_id)),
+    )
+    .unwrap();
+    let schema = gpkg.layer("pts").unwrap().arrow_schema().unwrap();
+    let field = schema.field_with_name("geom").unwrap();
+    serde_json::from_str(&field.metadata()["ARROW:extension:metadata"]).unwrap()
+}
+
+fn custom_srs() -> Srs {
+    Srs {
+        name: "site grid".to_owned(),
+        srs_id: 100_000,
+        organization: "NONE".to_owned(),
+        organization_coordsys_id: 1,
+        definition: r#"LOCAL_CS["site grid",UNIT["metre",1]]"#.to_owned(),
+        description: None,
+        definition_wkt2: None,
+        epoch: None,
+    }
+}
+
+#[test]
+fn a_custom_srs_is_described_by_its_wkt() {
+    let mut srs = custom_srs();
+    assert_eq!(
+        crs_metadata_for(&srs),
+        serde_json::json!({ "crs": srs.definition })
+    );
+
+    let wkt2 = r#"ENGCRS["site grid",EDATUM["site"],CS[Cartesian,2],AXIS["x",east],AXIS["y",north],LENGTHUNIT["metre",1]]"#;
+    srs.definition_wkt2 = Some(wkt2.to_owned());
+    assert_eq!(
+        crs_metadata_for(&srs),
+        serde_json::json!({ "crs": wkt2, "crs_type": "wkt2:2019" })
+    );
+}
+
+#[test]
+fn a_custom_srs_without_a_definition_names_no_crs() {
+    let mut srs = custom_srs();
+    srs.definition = "undefined".to_owned();
+    assert_eq!(crs_metadata_for(&srs), serde_json::json!({}));
+}
+
+#[test]
+fn an_epsg_srs_is_identified_by_its_code_and_not_its_srs_id() {
+    let mut srs = custom_srs();
+    srs.organization = "epsg".to_owned();
+    srs.organization_coordsys_id = 27700;
+    let metadata = crs_metadata_for(&srs);
+    assert_eq!(metadata["crs_type"], "projjson");
+    assert_eq!(metadata["crs"]["id"]["code"], 27700);
 }

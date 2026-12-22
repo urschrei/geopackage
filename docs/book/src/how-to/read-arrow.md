@@ -34,7 +34,8 @@ for batch in layer.read_arrow(ArrowReadOptions::default())? {
 Attribute columns follow the type mapping documented on the
 [`arrow` module](https://docs.rs/geopackage/latest/geopackage/arrow/index.html).
 The geometry column is WKB with the `geoarrow.wkb` extension name, and its
-metadata includes the CRS as PROJJSON. Batches arrive in primary-key order,
+metadata includes the CRS, as PROJJSON for an EPSG code and otherwise as the
+file's own WKT. Batches arrive in primary-key order,
 whether or not the read is threaded.
 
 ## Filter the read

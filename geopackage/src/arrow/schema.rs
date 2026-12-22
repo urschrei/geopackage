@@ -5,7 +5,7 @@ use arrow_schema::{DataType, Field, Schema, SchemaRef, TimeUnit};
 use geopackage_core::types::ColumnType;
 
 use crate::schema::{Column, GeometryColumn};
-use crate::{Layer, Result};
+use crate::{Layer, Result, Srs};
 
 /// The Arrow extension-name metadata key, from the Arrow columnar spec.
 pub(crate) const EXTENSION_NAME_KEY: &str = "ARROW:extension:name";
@@ -38,12 +38,18 @@ impl Layer<'_> {
     /// [`crate::Error`] if the table schema cannot be introspected.
     pub fn arrow_schema(&self) -> Result<SchemaRef> {
         let geometry = self.geometry_column();
+        let crs = geometry.map_or_else(String::new, |g| {
+            // A file opened leniently can lack a readable
+            // `gpkg_spatial_ref_sys`. Its rows are still readable.
+            let srs = self.gpkg().srs(g.srs_id).ok().flatten();
+            crs_metadata(g.srs_id, srs.as_ref())
+        });
         let fields: Vec<Field> = self
             .schema()
             .columns
             .iter()
             .filter(|column| self.arrow_reads_column(column, geometry))
-            .map(|column| field_for(column, geometry))
+            .map(|column| field_for(column, geometry, &crs))
             .collect();
         Ok(Arc::new(Schema::new(fields)))
     }
@@ -64,13 +70,12 @@ impl Layer<'_> {
     }
 }
 
-/// Returns the Arrow field for one table column.
-fn field_for(column: &Column, geometry: Option<&GeometryColumn>) -> Field {
+/// Returns the Arrow field for one table column. `crs` is the extension
+/// metadata for the geometry column.
+fn field_for(column: &Column, geometry: Option<&GeometryColumn>, crs: &str) -> Field {
     let is_geometry = geometry.is_some_and(|g| g.column_name == column.name);
     if is_geometry {
-        // Unwrap-free: `is_geometry` is only true when `geometry` is `Some`.
-        let srs_id = geometry.map_or(0, |g| g.srs_id);
-        return geometry_field(&column.name, column.not_null, srs_id);
+        return geometry_field(&column.name, column.not_null, crs);
     }
     // An `INTEGER PRIMARY KEY` is SQLite's rowid alias and can never be NULL,
     // whether or not the column declares an explicit NOT NULL.
@@ -136,35 +141,53 @@ fn affinity_type(declared: &str) -> DataType {
 ///
 /// The bytes are the GPB blob's WKB body, so this encoding needs no geometry
 /// parsing at all. That is why it is the one to start from.
-fn geometry_field(name: &str, not_null: bool, srs_id: i32) -> Field {
+fn geometry_field(name: &str, not_null: bool, crs: &str) -> Field {
     let mut metadata = HashMap::new();
     metadata.insert(EXTENSION_NAME_KEY.to_owned(), GEOARROW_WKB.to_owned());
-    metadata.insert(EXTENSION_METADATA_KEY.to_owned(), crs_metadata(srs_id));
+    metadata.insert(EXTENSION_METADATA_KEY.to_owned(), crs.to_owned());
     Field::new(name, DataType::Binary, !not_null).with_metadata(metadata)
 }
 
 /// Returns the GeoArrow extension metadata for a geometry column: a JSON
-/// object whose `crs` names the SRS.
+/// object whose `crs` defines the SRS. `srs` is the file's row for `srs_id`.
 ///
-/// GeoArrow prefers PROJJSON, because an authority code leaves the reader to
-/// resolve it against a registry it may not have. This function emits PROJJSON
-/// wherever the EPSG registry has a definition. A `srs_id` the registry doesn't
-/// know falls back to an `EPSG:<code>` authority string, which GeoArrow
-/// permits. `srs_id` 0 and -1 are the spec's undefined values, and name no CRS
-/// at all.
-fn crs_metadata(srs_id: i32) -> String {
+/// The definition is the first of these that is available:
+///
+/// 1. For an EPSG row, or an `srs_id` without a row, PROJJSON from the EPSG
+///    registry. GeoArrow prefers PROJJSON to an authority code, which the
+///    reader must resolve against a registry that it may not have.
+/// 2. The row's WKT2 definition.
+/// 3. The row's WKT1 definition. GeoArrow has no `crs_type` for WKT1, and
+///    permits a string without one.
+/// 4. For an EPSG code, `EPSG:<code>`.
+///
+/// There is no `crs` for a row without any of them, or for `srs_id` 0 and
+/// -1, the spec's undefined values.
+fn crs_metadata(srs_id: i32, srs: Option<&Srs>) -> String {
     if srs_id <= 0 {
         return "{}".to_owned();
     }
-    // GeoArrow recommends PROJJSON and says an authority code "should only be
-    // used as a last resort", because it leaves the reader to resolve the code
-    // against a registry it may not have. Emit the full definition when we can
-    // and keep the code as the fallback for anything outside the EPSG registry
-    // (a user-defined srs_id, say).
-    epsg_utils::epsg_to_projjson(srs_id).map_or_else(
-        |_| format!(r#"{{"crs":"EPSG:{srs_id}","crs_type":"authority_code"}}"#),
-        |projjson| format!(r#"{{"crs":{projjson},"crs_type":"projjson"}}"#),
-    )
+    let epsg = match srs {
+        Some(srs) if srs.organization.eq_ignore_ascii_case("EPSG") => {
+            Some(srs.organization_coordsys_id)
+        }
+        Some(_) => None,
+        None => Some(srs_id),
+    };
+    if let Some(projjson) = epsg.and_then(|code| epsg_utils::epsg_to_projjson(code).ok()) {
+        return format!(r#"{{"crs":{projjson},"crs_type":"projjson"}}"#);
+    }
+    if let Some(wkt2) = srs.and_then(|srs| srs.definition_wkt2.as_deref()) {
+        return serde_json::json!({ "crs": wkt2, "crs_type": "wkt2:2019" }).to_string();
+    }
+    let wkt1 = srs.map(|srs| srs.definition.trim());
+    match wkt1.filter(|wkt| !wkt.is_empty() && !wkt.eq_ignore_ascii_case("undefined")) {
+        Some(wkt) => serde_json::json!({ "crs": wkt }).to_string(),
+        None => epsg.map_or_else(
+            || "{}".to_owned(),
+            |code| format!(r#"{{"crs":"EPSG:{code}","crs_type":"authority_code"}}"#),
+        ),
+    }
 }
 
 /// Returns the numeric part of an `EPSG:<code>` authority code in GeoArrow CRS
@@ -202,7 +225,7 @@ mod tests {
         // EPSG:4326's PROJJSON nests the ellipsoidal coordinate system's own
         // identifier, 6422, ahead of the CRS's. A scan for the first code
         // would return that.
-        let metadata = crs_metadata(4326);
+        let metadata = crs_metadata(4326, None);
         assert!(
             metadata.contains(r#""code":6422"#),
             "the trap this guards against has moved, update the test: {metadata}"
@@ -234,7 +257,11 @@ mod tests {
     #[test]
     fn a_layer_srs_round_trips_through_the_metadata() {
         for code in [4326, 27700, 32630, 4979] {
-            assert_eq!(epsg_code(&crs_metadata(code)), Some(code), "code {code}");
+            assert_eq!(
+                epsg_code(&crs_metadata(code, None)),
+                Some(code),
+                "code {code}"
+            );
         }
     }
 
