@@ -18,6 +18,7 @@ use crate::gpkg::{PyExtension, PyGeoPackage, lookup_error, zm_name};
 #[pyclass(name = "Field", module = "geopackage_rs", frozen, get_all)]
 #[derive(Clone)]
 pub struct PyField {
+    /// The column name.
     pub(crate) name: String,
     /// The declared type, as the table's DDL spells it, such as ``"TEXT"``
     /// or ``"DOUBLE"``.
@@ -25,7 +26,9 @@ pub struct PyField {
     /// The GeoPackage type it parses to, upper case, or ``None`` for a type
     /// outside the spec's vocabulary.
     pub(crate) column_type: Option<String>,
+    /// Whether the column is declared ``NOT NULL``.
     pub(crate) not_null: bool,
+    /// The SQL text of the column's ``DEFAULT``, or ``None``.
     pub(crate) default_value: Option<String>,
 }
 
@@ -40,12 +43,16 @@ impl PyField {
 #[pyclass(name = "GeometryColumn", module = "geopackage_rs", frozen, get_all)]
 #[derive(Clone)]
 pub struct PyGeometryColumn {
+    /// The geometry column's name.
     pub(crate) column_name: String,
     /// Upper case, such as ``"MULTIPOLYGON"``.
     pub(crate) geometry_type: String,
+    /// The ``srs_id`` of the geometries, for `GeoPackage.srs`.
     pub(crate) srs_id: i32,
-    /// ``"prohibited"``, ``"mandatory"`` or ``"optional"``.
+    /// Whether geometries have Z values: ``"prohibited"``, ``"mandatory"`` or
+    /// ``"optional"``.
     pub(crate) z: String,
+    /// As :attr:`z`, for M values.
     pub(crate) m: String,
 }
 
