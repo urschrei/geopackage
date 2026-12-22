@@ -21,6 +21,7 @@ use pyo3_arrow::input::AnyRecordBatch;
 use serde_json::Value;
 
 use crate::PyGpkgResult;
+use crate::ewkb::type_code;
 use crate::gpkg::{PyGeoPackage, parse_geometry_type};
 use crate::layer::PyLayer;
 use crate::transaction::in_transaction;
@@ -194,16 +195,8 @@ impl Dimensions {
     /// Reads the type code of ISO WKB, whose thousands digit is 1 for Z, 2
     /// for M and 3 for both. The write itself rejects malformed WKB.
     fn record_wkb(&mut self, wkb: &[u8]) {
-        let Some((&order, rest)) = wkb.split_first() else {
+        let Some(code) = type_code(wkb) else {
             return;
-        };
-        let Some(code) = rest.first_chunk::<4>() else {
-            return;
-        };
-        let code = if order == 0 {
-            u32::from_be_bytes(*code)
-        } else {
-            u32::from_le_bytes(*code)
         };
         let (has_z, has_m) = match code / 1000 {
             1 => (true, false),
