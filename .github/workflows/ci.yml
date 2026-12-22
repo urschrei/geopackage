@@ -88,6 +88,10 @@ jobs:
       # The Arrow tests skip a module built without Arrow, so check for it.
       - run: python -c "from pygpkg import ArrowStream"
       - run: python -m pytest geopackage-py/tests
+      # The stubs' docstrings and the book's Python reference are generated
+      # from the module's docstrings.
+      - if: matrix.os == 'ubuntu-latest'
+        run: python scripts/python_docs.py --check
 
   # The QGIS plugin, under headless QGIS from the distribution's packages
   # (3.34 on Ubuntu 24.04), with the system Python QGIS is built against.
