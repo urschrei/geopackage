@@ -51,6 +51,24 @@ with GeoPackage.create("copy.gpkg") as gpkg:
 `features`. `Layer.write_arrow` appends to a layer. Each write is one
 transaction.
 
+## Installation
+
+In a project managed with [uv](https://docs.astral.sh/uv/):
+
+```sh
+uv add pygpkg
+```
+
+With pip:
+
+```sh
+pip install pygpkg
+```
+
+There are wheels for Linux (x86_64 and aarch64), macOS (arm64 and x86_64) and
+Windows (x86_64). On other platforms, the package is built from source, which
+requires Rust 1.95 or newer and a C compiler.
+
 ## Building and testing
 
 ```sh
