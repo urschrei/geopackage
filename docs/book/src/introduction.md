@@ -11,7 +11,7 @@ This book shows you how to read and write GeoPackage files from Rust with the
 
 ## The crates
 
-The project is split into four crates:
+The project is split into five crates:
 
 - `geopackage` is the library most people want. It creates and opens files,
   reads and writes feature and attribute layers, manages spatial indexes,
@@ -24,6 +24,8 @@ The project is split into four crates:
   coverages.
 - `geopackage-ffi` is a C library over the same code, which passes data through
   the Arrow C Data Interface.
+- `geopackage-py` is the Python package, `pygpkg`. It reads, writes, validates
+  and repairs files, and samples coverages.
 
 ## Installation
 
@@ -72,6 +74,21 @@ $ LIBSQLITE3_FLAGS="-USQLITE_ENABLE_MEMORY_MANAGEMENT -DSQLITE_DEFAULT_MEMSTATUS
 
 The tool uses the bundled SQLite by default. To link the system library
 instead, pass `--no-default-features`.
+
+To add the Python package, which includes SQLite, to a project managed with
+[uv](https://docs.astral.sh/uv/):
+
+```console
+$ uv add pygpkg
+```
+
+With pip:
+
+```console
+$ pip install pygpkg
+```
+
+It requires Python 3.9 or newer.
 
 All the crates require Rust 1.95 or newer.
 
