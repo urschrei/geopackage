@@ -6,6 +6,9 @@
 #
 # For a longer local run, override the count for one invocation:
 #   HEGEL_TEST_CASES=20000 cargo nextest r
+#
+# CI overrides it too: 500 in ci.yml, and 10000 with a random seed in the
+# nightly property.yml.
 
 [profiles.common]
 # Without `extends`, hegeltest 0.52.7 reports the cycle

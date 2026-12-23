@@ -9,6 +9,8 @@ on:
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -D warnings
+  # A quarter of the count in hegel.toml. property.yml runs more each night.
+  HEGEL_TEST_CASES: "500"
 
 # A force-push (restacking a PR stack rewrites every branch above the edit)
 # otherwise leaves the superseded push's runs burning beside the new ones.
