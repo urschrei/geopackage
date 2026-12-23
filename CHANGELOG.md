@@ -8,6 +8,8 @@ While the version is below 1.0 the API may change in any release.
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-23
+
 ### Changed
 
 - **Breaking:** `rusqlite` is updated from 0.40 to 0.43. Its types are in the
@@ -1911,7 +1913,8 @@ spec-correct spatial indexing (M2), across the `geopackage-core` and
   inserted into an indexed table ([#5]).
 - Feature iteration materialises the result set rather than streaming ([#4]).
 
-[Unreleased]: https://github.com/urschrei/geopackage/compare/v0.14.5...HEAD
+[Unreleased]: https://github.com/urschrei/geopackage/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/urschrei/geopackage/compare/v0.14.5...v0.15.0
 [0.14.5]: https://github.com/urschrei/geopackage/compare/v0.14.4...v0.14.5
 [0.14.4]: https://github.com/urschrei/geopackage/compare/v0.14.3...v0.14.4
 [0.14.3]: https://github.com/urschrei/geopackage/compare/v0.14.2...v0.14.3

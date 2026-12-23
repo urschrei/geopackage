@@ -28,8 +28,8 @@ $ cargo add geopackage geo-types
 The output ends with a summary of what was added:
 
 ```console
-      Adding geopackage v0.14.5 to dependencies
-      Adding geo-types v0.7.20 to dependencies
+      Adding geopackage v0.15.0 to dependencies
+      Adding geo-types v0.7.21 to dependencies
 ```
 
 The first build compiles every dependency, so it takes a minute or so. Later
