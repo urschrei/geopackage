@@ -681,3 +681,32 @@ def test_a_write_waits_for_another_connection_and_then_fails(points):
     layer = points.layer("pts")
     layer.insert(rows())
     assert layer.count() == 101
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("name", b"x"),
+        ("n", "x"),
+        ("n", 1.5),
+        ("n", datetime.date(2020, 1, 1)),
+        ("x", "x"),
+        ("ok", "x"),
+    ],
+)
+def test_a_value_the_column_type_does_not_accept_is_an_error(points, field, value):
+    layer = points.layer("pts")
+    before = layer.get(1)
+    values = [value if f.name == field else None for f in layer.fields]
+    with pytest.raises(g.GeoPackageError, match=f"pts.{field} is declared"):
+        layer.insert([(None, point(0, 0), values)])
+    with pytest.raises(g.GeoPackageError, match=f"pts.{field} is declared"):
+        layer.update_attributes(1, {field: value})
+    assert layer.get(1) == before
+    assert len(list(layer.features())) == 100
+
+
+def test_numeric_text_is_converted(points):
+    layer = points.layer("pts")
+    assert layer.update_attributes(1, {"n": "12", "x": "1.5"})
+    assert layer.get(1)[2][1:3] == [12, 1.5]

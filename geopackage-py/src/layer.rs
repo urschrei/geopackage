@@ -611,7 +611,9 @@ impl PyLayer {
     /// `fid` is ``None`` to let SQLite assign one. `wkb` is WKB or ``None``.
     /// Extended WKB, which Shapely and PostGIS write, is converted to ISO WKB;
     /// raises ``ValueError`` if its SRID is not the layer's. `values` follow
-    /// :attr:`fields`, all of them, and can be NumPy scalars.
+    /// :attr:`fields`, all of them, and can be NumPy scalars. Raises
+    /// `GeoPackageError` if a field's declared type does not accept its value,
+    /// such as text that is not a number in an ``INTEGER`` field.
     ///
     /// The insert is one transaction: after an error the layer is as it was.
     /// Give `batch` to commit every `batch` rows instead, and keep the batches
@@ -641,7 +643,8 @@ impl PyLayer {
     }
 
     /// Sets the named columns of row `fid` from a ``{name: value}``
-    /// dictionary. Returns ``False`` if there is no such row.
+    /// dictionary. Returns ``False`` if there is no such row. Raises
+    /// `GeoPackageError` for a value as :meth:`insert` does.
     fn update_attributes(
         &self,
         py: Python<'_>,
