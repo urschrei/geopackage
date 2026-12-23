@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.15.1] - 2026-12-23
+
 ### Fixed
 
 - `Layer.insert` and `update_attributes` raise `GeoPackageError` for a value
@@ -52,5 +54,6 @@ for the QGIS plugin, as `geopackage_rs`.
   the last row. The iteration ended without an error, as if the layer had no
   more rows.
 
-[Unreleased]: https://github.com/urschrei/geopackage/compare/python-v0.15.0...HEAD
+[Unreleased]: https://github.com/urschrei/geopackage/compare/python-v0.15.1...HEAD
+[0.15.1]: https://github.com/urschrei/geopackage/compare/python-v0.15.0...python-v0.15.1
 [0.15.0]: https://github.com/urschrei/geopackage/releases/tag/python-v0.15.0

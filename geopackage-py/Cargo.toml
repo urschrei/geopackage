@@ -3,7 +3,7 @@ name = "geopackage-py"
 description = "Python bindings for the geopackage crate, built with PyO3 as an abi3 extension module"
 # Independent of the crates' version: the package has its own releases, tagged
 # `python-vX.Y.Z`.
-version = "0.15.0"
+version = "0.15.1"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
