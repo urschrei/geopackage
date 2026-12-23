@@ -56,7 +56,17 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # `geopackage-py` is a cdylib for Python to load; its tests are pytest,
       # in the `python` job below, against the module maturin builds.
-      - run: cargo test --workspace --all-features --exclude geopackage-py
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: nextest
+      # On Windows, runner.temp is on a faster disk than the default. The
+      # property tests write thousands of files.
+      - run: cargo nextest run --workspace --all-features --exclude geopackage-py --no-fail-fast
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+      # nextest does not run doctests.
+      - run: cargo test --doc --workspace --all-features --exclude geopackage-py
 
   # The library's default build links the system SQLite, so it needs its own
   # leg: the bundled matrix above never exercises the linked path, the
@@ -83,8 +93,12 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo test --workspace --exclude geopackage-cli --exclude geopackage-py
-      - run: cargo test -p geopackage-cli --no-default-features
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: nextest
+      - run: cargo nextest run --workspace --exclude geopackage-cli --exclude geopackage-py --no-fail-fast
+      - run: cargo test --doc --workspace --exclude geopackage-cli --exclude geopackage-py
+      - run: cargo nextest run -p geopackage-cli --no-default-features --no-fail-fast
 
   # The Python bindings: the abi3 module maturin builds, under pytest, on a
   # current CPython everywhere, and on the oldest the abi3 floor promises.
@@ -374,8 +388,9 @@ jobs:
       # `bundled` throughout this job: the packaged C library is meant to be
       # self-contained, and Windows has no system SQLite to link anyway.
       - run: cargo build -p geopackage-ffi --features bundled
-      # The header diff gate and both C programs.
-      - run: cargo test -p geopackage-ffi --all-features
+      # The header diff gate and the C programs. The `test` job runs the
+      # crate's other tests, with the same features.
+      - run: cargo test -p geopackage-ffi --all-features --test c_smoke
       # M3 acceptance criterion 7: the packaged artefacts install and link.
       - run: cargo cbuild -p geopackage-ffi --release --features bundled
       # `--libdir=lib` because cargo-c otherwise follows the platform's own
