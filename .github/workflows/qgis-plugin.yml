@@ -18,6 +18,7 @@ on:
         description: The plugin release tag to build and attach the plugin to, such as qgis-plugin-v0.15.0
         required: true
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - ".github/workflows/qgis-plugin.yml"
       - "scripts/package_qgis_plugin.py"
@@ -40,7 +41,13 @@ env:
 jobs:
   # The other jobs need this one, so a crate release skips them all.
   tag:
-    if: ${{ github.event_name != 'release' || startsWith(github.event.release.tag_name, 'qgis-plugin-v') }}
+    # On a pull request, not on a draft, and in a stack on the top one only: see
+    # ci.yml.
+    if: >-
+      ${{ !github.event.pull_request.draft &&
+      (github.event.pull_request.stack == null ||
+      github.event.pull_request.stack.position == github.event.pull_request.stack.size) &&
+      (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'qgis-plugin-v')) }}
     runs-on: ubuntu-latest
     steps:
       - if: env.TAG != '' && !startsWith(env.TAG, 'qgis-plugin-v')
