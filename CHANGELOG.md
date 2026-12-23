@@ -32,6 +32,9 @@ While the version is below 1.0 the API may change in any release.
   EPSG one with the WKT in the file. They gave its `srs_id` as an EPSG code,
   such as `EPSG:100000`, which readers cannot resolve. An EPSG SRS stored
   under another `srs_id` is identified by its EPSG code.
+- Displaying a `DateTime` whose `offset_minutes` is `i16::MIN` no longer
+  overflows. In a build with overflow checks it panicked, which aborts a C
+  caller.
 
 ## [0.14.5] - 2026-12-21
 

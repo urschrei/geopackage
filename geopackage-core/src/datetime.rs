@@ -494,7 +494,8 @@ impl fmt::Display for DateTime {
         match self.offset_minutes {
             None | Some(0) => f.write_str("Z"),
             Some(o) => {
-                let (sign, abs) = if o < 0 { ('-', -o) } else { ('+', o) };
+                let sign = if o < 0 { '-' } else { '+' };
+                let abs = o.unsigned_abs();
                 write!(f, "{sign}{:02}:{:02}", abs / 60, abs % 60)
             }
         }
@@ -539,6 +540,15 @@ fn parse_digits(b: &[u8]) -> Result<u32, DateTimeError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_smallest_offset_formats() {
+        let datetime = DateTime {
+            offset_minutes: Some(i16::MIN),
+            ..DateTime::parse_strict("2020-01-01T00:00:00.000Z").unwrap()
+        };
+        assert_eq!(datetime.to_string(), "2020-01-01T00:00:00.000-546:08");
+    }
 
     #[test]
     fn a_day_count_beyond_jiffs_span_range_is_out_of_range() {
