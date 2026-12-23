@@ -14,11 +14,13 @@
 use geopackage_core::tiles::{self, TileCoord, TileError, TileMatrix, TileMatrixSet, ZoomLadder};
 use hegel::generators;
 
-/// Draws two distinct finite values in `[-1e9, 1e9]`, in ascending order.
+/// Draws two finite values in `[-1e9, 1e9]`, in ascending order, that differ
+/// by a micrometre or more. A difference near the smallest float gives pixel
+/// sizes with too few significant bits for Requirement 45's tolerance.
 fn draw_edges(tc: &hegel::TestCase) -> (f64, f64) {
     let edge = || tc.draw(generators::floats::<f64>().min_value(-1e9).max_value(1e9));
     let (a, b) = (edge(), edge());
-    tc.assume(a < b || b < a);
+    tc.assume((a - b).abs() >= 1e-6);
     (a.min(b), a.max(b))
 }
 
