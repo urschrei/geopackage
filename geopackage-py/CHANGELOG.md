@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- `Layer.insert` and `update_attributes` raise `GeoPackageError` for a value
+  that the column's declared type does not accept, such as `"x"` or `1.5` in an
+  `INTEGER` column. They stored it, and each read of that row then failed.
+
 ## [0.15.0] - 2026-12-23
 
 The first release on PyPI, as `pygpkg`. Before it, the module was built only
