@@ -102,8 +102,8 @@ fn create() -> (tempfile::TempDir, GeoPackage) {
     (dir, gpkg)
 }
 
-/// What a read with the default options returns after plain SQL stores `value`, or `None` if
-/// the read fails.
+/// What a read with the default options returns after plain SQL stores
+/// `value`, or `None` if the read fails.
 fn stored_by_sqlite(gpkg: &GeoPackage, table: &str, value: &Value) -> Option<Value> {
     use rusqlite::types::Value as Sql;
     let sql = match value.clone() {
