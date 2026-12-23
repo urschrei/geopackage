@@ -314,7 +314,7 @@ impl<'conn> FeatureWriter<'conn> {
         values: &[V],
     ) -> Result<(i64, Option<[f64; 4]>)> {
         self.check_value_count(values.len())?;
-        self.check_constraints(values)?;
+        self.check_values(values)?;
         let (blob, xy) = self.encode_geometry(geometry)?;
         // Bound straight from the caller's values and the freshly encoded blob,
         // in one chained iterator: no vector of bindings per row, and no copy
@@ -363,7 +363,7 @@ impl<'conn> FeatureWriter<'conn> {
         values: &[V],
     ) -> Result<(i64, Option<[f64; 4]>)> {
         self.check_value_count(values.len())?;
-        self.check_constraints(values)?;
+        self.check_values(values)?;
         let geom = self
             .geometry
             .as_ref()
@@ -412,7 +412,7 @@ impl<'conn> FeatureWriter<'conn> {
         values: &[V],
     ) -> Result<i64> {
         self.check_value_count(values.len())?;
-        self.check_constraints(values)?;
+        self.check_values(values)?;
         let assigned = self.exec_insert(
             fid.is_some(),
             false,
@@ -457,7 +457,7 @@ impl<'conn> FeatureWriter<'conn> {
         values: &[CellRef<'_>],
     ) -> Result<bool> {
         self.check_value_count(values.len())?;
-        self.check_constraints(values)?;
+        self.check_values(values)?;
         let (blob, xy) = self.encode_geometry(geometry)?;
         let matched = self.exec_update(
             true,
@@ -500,7 +500,7 @@ impl<'conn> FeatureWriter<'conn> {
     ///   enough to header.
     pub fn update_wkb(&mut self, fid: i64, wkb: &[u8], values: &[CellRef<'_>]) -> Result<bool> {
         self.check_value_count(values.len())?;
-        self.check_constraints(values)?;
+        self.check_values(values)?;
         let geom = self
             .geometry
             .as_ref()
@@ -546,7 +546,7 @@ impl<'conn> FeatureWriter<'conn> {
     ///   accept its value.
     pub fn update_row(&mut self, fid: i64, values: &[CellRef<'_>]) -> Result<bool> {
         self.check_value_count(values.len())?;
-        self.check_constraints(values)?;
+        self.check_values(values)?;
         let matched =
             self.exec_update(
                 false,
@@ -605,7 +605,7 @@ impl<'conn> FeatureWriter<'conn> {
     /// - [`Error::ColumnTypeViolation`] if a column's declared type does not
     ///   accept its value.
     pub fn update_columns(&mut self, fid: i64, columns: &[(&str, CellRef<'_>)]) -> Result<bool> {
-        self.check_named_constraints(columns)?;
+        self.check_named_values(columns)?;
         if !self.partial_matches(columns) {
             let sql = build_partial_update_sql(&self.shape(), columns)?;
             self.partial_stmt = self.conn.prepare_cached(&sql)?;
@@ -829,7 +829,7 @@ impl<'conn> FeatureWriter<'conn> {
     ///
     /// The constraints cost one branch for a file that did not ask for
     /// enforcement, or a layer no constraint covers.
-    fn check_constraints<V: AsCheckable>(&mut self, values: &[V]) -> Result<()> {
+    fn check_values<V: AsCheckable>(&mut self, values: &[V]) -> Result<()> {
         for (index, value) in values.iter().enumerate() {
             self.check_column_type(index, value)?;
         }
@@ -844,9 +844,9 @@ impl<'conn> FeatureWriter<'conn> {
         Ok(())
     }
 
-    /// Like [`Self::check_constraints`], for a partial update naming its
+    /// Like [`Self::check_values`], for a partial update naming its
     /// columns.
-    fn check_named_constraints(&mut self, columns: &[(&str, CellRef<'_>)]) -> Result<()> {
+    fn check_named_values(&mut self, columns: &[(&str, CellRef<'_>)]) -> Result<()> {
         for (name, value) in columns {
             if let Some(index) = self.value_columns.iter().position(|c| c.name == *name) {
                 self.check_column_type(index, value)?;
@@ -875,11 +875,10 @@ impl<'conn> FeatureWriter<'conn> {
     /// one whose offset moves its instant outside years 0 to 9999, or whose
     /// time of day is out of range.
     fn check_column_type<V: AsCheckable>(&self, index: usize, value: &V) -> Result<()> {
-        let Some(value) = value.typed() else {
+        let (Some(value), Some(column)) = (value.typed(), self.value_columns.get(index)) else {
             return Ok(());
         };
-        if let Some(column) = self.value_columns.get(index)
-            && let Some(declared) = &column.column_type
+        if let Some(declared) = &column.column_type
             && !is_storable(value, declared, self.conversion)
         {
             return Err(Error::ColumnTypeViolation {
@@ -899,10 +898,7 @@ impl<'conn> FeatureWriter<'conn> {
             .and_then(DateTime::from_micros_since_epoch)
             .map(drop)
             .map_err(|source| Error::InvalidDateTimeValue {
-                column: self
-                    .value_columns
-                    .get(index)
-                    .map_or_else(String::new, |column| column.name.clone()),
+                column: column.name.clone(),
                 text: datetime.to_string(),
                 source,
             })

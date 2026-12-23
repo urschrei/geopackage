@@ -405,7 +405,7 @@ pub(crate) fn value_ref_to_sql(value: &ValueRef<'_>) -> rusqlite::types::Value {
 /// ([`DateTime::format_strict`]).
 ///
 /// The writer rejects a value the strict form cannot express before it binds
-/// anything (`FeatureWriter::check_datetime`), so only a query parameter
+/// anything (`FeatureWriter::check_column_type`), so only a query parameter
 /// reaches the fallback, its display form.
 pub(crate) fn datetime_text(datetime: DateTime) -> String {
     datetime
@@ -594,39 +594,65 @@ pub(crate) fn is_storable(
         return true;
     }
     match declared {
-        ColumnType::Boolean => match value {
-            ValueRef::Boolean(_) => true,
-            value => as_stored_integer(value).is_some_and(|i| match options.storage {
-                StorageStrictness::Lenient => true,
-                StorageStrictness::Strict => i == 0 || i == 1,
-            }),
-        },
+        ColumnType::Boolean => as_stored_integer(value).is_some_and(|i| match options.storage {
+            StorageStrictness::Lenient => true,
+            StorageStrictness::Strict => i == 0 || i == 1,
+        }),
         ColumnType::TinyInt
         | ColumnType::SmallInt
         | ColumnType::MediumInt
         | ColumnType::Integer => as_stored_integer(value).is_some(),
         ColumnType::Float | ColumnType::Double => match value {
-            ValueRef::Integer(_) | ValueRef::Boolean(_) | ValueRef::Float(_) => true,
+            ValueRef::Null | ValueRef::Boolean(_) | ValueRef::Integer(_) | ValueRef::Float(_) => {
+                true
+            }
             ValueRef::Text(text) => numeric_text(text).is_some(),
-            _ => false,
+            ValueRef::Blob(_) | ValueRef::Date(_) | ValueRef::DateTime(_) => false,
         },
-        ColumnType::Text(_) => !matches!(value, ValueRef::Blob(_)),
-        ColumnType::Blob(_) => matches!(value, ValueRef::Blob(_)),
+        ColumnType::Text(_) => match value {
+            ValueRef::Null
+            | ValueRef::Boolean(_)
+            | ValueRef::Integer(_)
+            | ValueRef::Float(_)
+            | ValueRef::Text(_)
+            | ValueRef::Date(_)
+            | ValueRef::DateTime(_) => true,
+            ValueRef::Blob(_) => false,
+        },
+        ColumnType::Blob(_) => match value {
+            ValueRef::Null | ValueRef::Blob(_) => true,
+            ValueRef::Boolean(_)
+            | ValueRef::Integer(_)
+            | ValueRef::Float(_)
+            | ValueRef::Text(_)
+            | ValueRef::Date(_)
+            | ValueRef::DateTime(_) => false,
+        },
         ColumnType::Date => match value {
-            ValueRef::Date(_) => true,
+            ValueRef::Null | ValueRef::Date(_) => true,
             ValueRef::Text(text) => Date::parse(text).is_ok(),
-            _ => false,
+            ValueRef::Boolean(_)
+            | ValueRef::Integer(_)
+            | ValueRef::Float(_)
+            | ValueRef::Blob(_)
+            | ValueRef::DateTime(_) => false,
         },
         ColumnType::DateTime => match value {
-            ValueRef::DateTime(_) => true,
+            ValueRef::Null | ValueRef::DateTime(_) => true,
             ValueRef::Text(text) => match options.datetime {
                 DateTimeParsing::Strict => DateTime::parse_strict(text).is_ok(),
                 DateTimeParsing::Lenient => DateTime::parse_lenient(text).is_ok(),
             },
-            _ => false,
+            ValueRef::Boolean(_)
+            | ValueRef::Integer(_)
+            | ValueRef::Float(_)
+            | ValueRef::Blob(_)
+            | ValueRef::Date(_) => false,
         },
-        // The value API does not read a geometry column, and a type added to
-        // the vocabulary later is read by storage class.
+        // The value API does not read a geometry column.
+        ColumnType::Geometry(_) => true,
+        // `ColumnType` is `#[non_exhaustive]`. A type added to the vocabulary
+        // later is read by storage class.
         _ => true,
     }
 }
@@ -644,7 +670,7 @@ fn as_stored_integer(value: ValueRef<'_>) -> Option<i64> {
                 .ok()
                 .or_else(|| text.parse().ok().and_then(exact_integer))
         }
-        _ => None,
+        ValueRef::Null | ValueRef::Blob(_) | ValueRef::Date(_) | ValueRef::DateTime(_) => None,
     }
 }
 
