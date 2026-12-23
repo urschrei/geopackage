@@ -576,6 +576,118 @@ pub(crate) fn value_ref_from_sql<'a>(
     }
 }
 
+/// Returns `true` if a column of type `declared` can store `value` so that a
+/// read with `options` returns it.
+///
+/// A value is judged after SQLite's conversion by the column's affinity, so
+/// the text `12` is accepted for an `INTEGER` column, and `12x` is not.
+///
+/// `DATETIME` values are accepted here for `DATETIME` and `TEXT` columns.
+/// Whether the strict form can express one is a separate check.
+pub(crate) fn is_storable(
+    value: ValueRef<'_>,
+    declared: &ColumnType,
+    options: ConversionOptions,
+) -> bool {
+    // SQLite stores NaN as NULL.
+    if value.is_null() || matches!(value, ValueRef::Float(f) if f.is_nan()) {
+        return true;
+    }
+    match declared {
+        ColumnType::Boolean => match value {
+            ValueRef::Boolean(_) => true,
+            value => as_stored_integer(value).is_some_and(|i| match options.storage {
+                StorageStrictness::Lenient => true,
+                StorageStrictness::Strict => i == 0 || i == 1,
+            }),
+        },
+        ColumnType::TinyInt
+        | ColumnType::SmallInt
+        | ColumnType::MediumInt
+        | ColumnType::Integer => as_stored_integer(value).is_some(),
+        ColumnType::Float | ColumnType::Double => match value {
+            ValueRef::Integer(_) | ValueRef::Boolean(_) | ValueRef::Float(_) => true,
+            ValueRef::Text(text) => numeric_text(text).is_some(),
+            _ => false,
+        },
+        ColumnType::Text(_) => !matches!(value, ValueRef::Blob(_)),
+        ColumnType::Blob(_) => matches!(value, ValueRef::Blob(_)),
+        ColumnType::Date => match value {
+            ValueRef::Date(_) => true,
+            ValueRef::Text(text) => Date::parse(text).is_ok(),
+            _ => false,
+        },
+        ColumnType::DateTime => match value {
+            ValueRef::DateTime(_) => true,
+            ValueRef::Text(text) => match options.datetime {
+                DateTimeParsing::Strict => DateTime::parse_strict(text).is_ok(),
+                DateTimeParsing::Lenient => DateTime::parse_lenient(text).is_ok(),
+            },
+            _ => false,
+        },
+        // The value API does not read a geometry column, and a type added to
+        // the vocabulary later is read by storage class.
+        _ => true,
+    }
+}
+
+/// Returns the integer that a column with `INTEGER` or `NUMERIC` affinity
+/// stores for `value`, or `None` if it stores another storage class.
+fn as_stored_integer(value: ValueRef<'_>) -> Option<i64> {
+    match value {
+        ValueRef::Integer(i) => Some(i),
+        ValueRef::Boolean(b) => Some(i64::from(b)),
+        ValueRef::Float(f) => exact_integer(f),
+        ValueRef::Text(text) => {
+            let text = numeric_text(text)?;
+            text.parse()
+                .ok()
+                .or_else(|| text.parse().ok().and_then(exact_integer))
+        }
+        _ => None,
+    }
+}
+
+/// Converts a float to the integer that SQLite stores in its place, as
+/// `sqlite3VdbeIntegerAffinity` does. The two extremes of `i64` stay floats.
+#[expect(
+    clippy::float_cmp,
+    reason = "SQLite converts only a float that is exactly an integer"
+)]
+fn exact_integer(value: f64) -> Option<i64> {
+    // The cast saturates, so a value out of range gives an extreme.
+    let integer = value as i64;
+    (integer as f64 == value && integer != i64::MIN && integer != i64::MAX).then_some(integer)
+}
+
+/// Returns `text` without its surrounding space if SQLite's affinity converts
+/// it to a number.
+fn numeric_text(text: &str) -> Option<&str> {
+    // SQLite's `sqlite3Isspace`.
+    let text = text.trim_matches([' ', '\t', '\n', '\u{b}', '\u{c}', '\r']);
+    // The byte check excludes the names of infinity and NaN, which Rust parses
+    // and SQLite does not. The rest of the two grammars is the same.
+    let numeric = text
+        .bytes()
+        .all(|b| matches!(b, b'0'..=b'9' | b'+' | b'-' | b'.' | b'e' | b'E'))
+        && text.parse::<f64>().is_ok();
+    numeric.then_some(text)
+}
+
+/// Renders a value for an error message. A blob is given by its length.
+pub(crate) fn describe(value: ValueRef<'_>) -> String {
+    match value {
+        ValueRef::Null => "NULL".to_owned(),
+        ValueRef::Boolean(b) => b.to_string(),
+        ValueRef::Integer(i) => i.to_string(),
+        ValueRef::Float(f) => f.to_string(),
+        ValueRef::Text(text) => format!("the text {text:?}"),
+        ValueRef::Blob(bytes) => format!("a BLOB of {} bytes", bytes.len()),
+        ValueRef::Date(date) => format!("the date {date}"),
+        ValueRef::DateTime(datetime) => format!("the datetime {datetime}"),
+    }
+}
+
 /// Converts a value by its raw storage class alone, for a declared type
 /// outside the spec vocabulary.
 fn untyped<'a>(value: SqlValueRef<'a>) -> Result<ValueRef<'a>> {

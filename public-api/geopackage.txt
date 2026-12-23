@@ -75,6 +75,11 @@ pub geopackage::Error::ColumnConstraintViolation::constraint: alloc::string::Str
 pub geopackage::Error::ColumnConstraintViolation::constraint_name: alloc::string::String
 pub geopackage::Error::ColumnConstraintViolation::table_name: alloc::string::String
 pub geopackage::Error::ColumnConstraintViolation::value: alloc::string::String
+pub geopackage::Error::ColumnTypeViolation
+pub geopackage::Error::ColumnTypeViolation::column_name: alloc::string::String
+pub geopackage::Error::ColumnTypeViolation::declared: geopackage_core::types::ColumnType
+pub geopackage::Error::ColumnTypeViolation::table_name: alloc::string::String
+pub geopackage::Error::ColumnTypeViolation::value: alloc::string::String
 pub geopackage::Error::Core(geopackage_core::error::Error)
 pub geopackage::Error::DuplicateUpdateColumn
 pub geopackage::Error::DuplicateUpdateColumn::column_name: alloc::string::String

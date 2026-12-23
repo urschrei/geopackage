@@ -4,14 +4,14 @@ use geopackage_core::extensions::{Extension, GEOM_TYPE_EXTENSION_DEFINITION};
 use geopackage_core::geometry::encode_gpb;
 use geopackage_core::geometry::encode_gpb_from_wkb;
 use geopackage_core::ident::quote;
-use geopackage_core::types::{GeometryTypeSet, ZmFlag};
+use geopackage_core::types::{ColumnType, GeometryTypeSet, ZmFlag};
 use rusqlite::types::{ToSqlOutput, Value as SqlValue, ValueRef};
 use rusqlite::{CachedStatement, Connection, Params, params_from_iter};
 
 use crate::extensions;
 use crate::transaction::WriteTransaction;
-use crate::value::{value_ref_to_bind, value_to_bind};
-use crate::{Error, Layer, Result, Value, ValueRef as CellRef};
+use crate::value::{describe, is_storable, value_ref_to_bind, value_to_bind};
+use crate::{ConversionOptions, Error, Layer, Result, Value, ValueRef as CellRef};
 
 use super::constraints::{AsCheckable, Checkable, ColumnConstraints};
 
@@ -26,6 +26,16 @@ use super::constraints::{AsCheckable, Checkable, ColumnConstraints};
 ///
 /// Committing and dropping work differently when the writer was opened inside
 /// a transaction the caller had already begun. See [`Self::commit`].
+///
+/// # Column types
+///
+/// SQLite stores any value in any column. A writer accepts only a value that a
+/// read of the layer, with its [`ConversionOptions`], returns: the text `12`
+/// is accepted for an `INTEGER` column, because SQLite converts it, and the
+/// text `x` is [`Error::ColumnTypeViolation`]. The length of `TEXT(n)` and
+/// `BLOB(n)` and the range of the narrower integer types are not checked. A
+/// column whose declared type is outside the spec's vocabulary accepts every
+/// value.
 ///
 /// # The bounding box
 ///
@@ -91,6 +101,9 @@ pub struct FeatureWriter<'conn> {
     /// The `gpkg_schema` constraints to check written values against, resolved
     /// once here. Empty unless the file was opened with enforcement turned on.
     constraints: ColumnConstraints<'conn>,
+    /// The layer's conversion options. A value is accepted if a read with
+    /// these options returns it.
+    conversion: ConversionOptions,
     /// The value columns named by the most recent [`Self::update_columns`]
     /// call, in the order given, and the statement prepared for them.
     ///
@@ -161,6 +174,7 @@ impl<'a> Layer<'a> {
                 Ok(ValueColumn {
                     quoted: quote(&c.name)?,
                     name: c.name.clone(),
+                    column_type: c.column_type.clone(),
                 })
             })
             .collect::<Result<Vec<_>>>()?;
@@ -220,6 +234,7 @@ impl<'a> Layer<'a> {
             bbox_dirty: false,
             bbox_covers_layer,
             constraints,
+            conversion: self.conversion_options(),
             geometry_types: GeometryTypeSet::new(),
         })
     }
@@ -245,6 +260,8 @@ impl<'conn> FeatureWriter<'conn> {
     /// - [`Error::ZmViolation`] if the geometry's `z`/`m` presence breaks the
     ///   column's constraint.
     /// - [`Error::ValueCountMismatch`] if `values` has the wrong length.
+    /// - [`Error::ColumnTypeViolation`] if a column's declared type does not
+    ///   accept its value.
     #[hotpath::measure(label = "FeatureWriter::insert")]
     pub fn insert<G: GeometryTrait<T = f64>>(
         &mut self,
@@ -383,16 +400,15 @@ impl<'conn> FeatureWriter<'conn> {
         Ok((assigned, xy))
     }
 
-    /// Inserts a feature whose geometry is already ISO WKB, with its
-    /// non-geometry values already prepared as bindings.
+    /// Inserts a feature whose geometry is already ISO WKB.
     ///
-    /// This is the columnar path's counterpart of
-    /// [`Self::insert_returning_envelope`]. It takes bindings rather than
-    /// [`Value`]s because an Arrow batch already stores every string and blob
-    /// contiguously. A binding that borrows from the batch costs nothing,
-    /// whereas building a `Value` would allocate and copy per cell. Only `DATE`
-    /// and `DATETIME` have to be owned, because they are formatted rather than
-    /// copied.
+    /// This is the counterpart of [`Self::insert_returning_envelope`] for
+    /// [`crate::Layer::write_all_wkb`], which has [`Value`]s, and for the
+    /// columnar path, which has bindings. An Arrow batch already stores every
+    /// string and blob contiguously, so a binding that borrows from the batch
+    /// costs nothing, whereas building a `Value` would allocate and copy per
+    /// cell. Only `DATE` and `DATETIME` have to be owned, because they are
+    /// formatted rather than copied.
     ///
     /// The WKB is parsed once, for the envelope that the header and the index
     /// both need, and to reject a body that is not ISO WKB.
@@ -402,11 +418,11 @@ impl<'conn> FeatureWriter<'conn> {
     /// As [`Self::insert_returning_envelope`], plus [`Error::Core`] if the bytes
     /// are not a geometry the `wkb` reader accepts.
     #[hotpath::measure(label = "FeatureWriter::insert_wkb_bound")]
-    pub(crate) fn insert_wkb_bound(
+    pub(crate) fn insert_wkb_bound<V: AsCheckable>(
         &mut self,
         fid: Option<i64>,
         wkb: &[u8],
-        values: &[rusqlite::types::ToSqlOutput<'_>],
+        values: &[V],
     ) -> Result<(i64, Option<[f64; 4]>)> {
         self.check_value_count(values.len())?;
         self.check_constraints(values)?;
@@ -432,7 +448,7 @@ impl<'conn> FeatureWriter<'conn> {
             params_from_iter(
                 fid.map(|id| ToSqlOutput::Borrowed(ValueRef::Integer(id)))
                     .into_iter()
-                    .chain(values.iter().map(borrow_bind))
+                    .chain(values.iter().map(AsCheckable::bind))
                     .chain(std::iter::once(ToSqlOutput::Owned(SqlValue::Blob(
                         encoded.blob,
                     )))),
@@ -478,7 +494,9 @@ impl<'conn> FeatureWriter<'conn> {
     ///
     /// # Errors
     ///
-    /// [`Error::ValueCountMismatch`] if `values` has the wrong length.
+    /// - [`Error::ValueCountMismatch`] if `values` has the wrong length.
+    /// - [`Error::ColumnTypeViolation`] if a column's declared type does not
+    ///   accept its value.
     #[hotpath::measure(label = "FeatureWriter::insert_row")]
     pub fn insert_row(&mut self, fid: Option<i64>, values: &[CellRef<'_>]) -> Result<i64> {
         self.check_constraints(values)?;
@@ -571,6 +589,8 @@ impl<'conn> FeatureWriter<'conn> {
     /// - [`Error::ZmViolation`] if the geometry's `z`/`m` presence breaks the
     ///   column's constraint.
     /// - [`Error::ValueCountMismatch`] if `values` has the wrong length.
+    /// - [`Error::ColumnTypeViolation`] if a column's declared type does not
+    ///   accept its value.
     /// - [`Error::Core`] if the bytes are not WKB this crate can read far
     ///   enough to header.
     pub fn update_wkb(&mut self, fid: i64, wkb: &[u8], values: &[CellRef<'_>]) -> Result<bool> {
@@ -616,7 +636,9 @@ impl<'conn> FeatureWriter<'conn> {
     ///
     /// # Errors
     ///
-    /// [`Error::ValueCountMismatch`] if `values` has the wrong length.
+    /// - [`Error::ValueCountMismatch`] if `values` has the wrong length.
+    /// - [`Error::ColumnTypeViolation`] if a column's declared type does not
+    ///   accept its value.
     pub fn update_row(&mut self, fid: i64, values: &[CellRef<'_>]) -> Result<bool> {
         self.check_value_count(values.len())?;
         self.check_constraints(values)?;
@@ -675,6 +697,8 @@ impl<'conn> FeatureWriter<'conn> {
     /// - [`Error::DuplicateUpdateColumn`] if a name is given twice. SQLite
     ///   accepts a repeated assignment and applies the last, which is more
     ///   likely to be a caller's mistake than an intention.
+    /// - [`Error::ColumnTypeViolation`] if a column's declared type does not
+    ///   accept its value.
     pub fn update_columns(&mut self, fid: i64, columns: &[(&str, CellRef<'_>)]) -> Result<bool> {
         self.check_named_constraints(columns)?;
         if !self.partial_matches(columns) {
@@ -895,14 +919,14 @@ impl<'conn> FeatureWriter<'conn> {
         })
     }
 
-    /// Checks a whole row's values against the layer's `gpkg_schema`
-    /// constraints, in value-column order.
+    /// Checks a whole row's values, in value-column order, against the
+    /// columns' declared types and the layer's `gpkg_schema` constraints.
     ///
-    /// Returns immediately for a file that did not ask for enforcement, or a
-    /// layer no constraint covers, so the ordinary write path pays one branch.
+    /// The constraints cost one branch for a file that did not ask for
+    /// enforcement, or a layer no constraint covers.
     fn check_constraints<V: AsCheckable>(&mut self, values: &[V]) -> Result<()> {
         for (index, value) in values.iter().enumerate() {
-            self.check_datetime(index, value)?;
+            self.check_column_type(index, value)?;
         }
         if self.constraints.is_empty() {
             return Ok(());
@@ -920,7 +944,7 @@ impl<'conn> FeatureWriter<'conn> {
     fn check_named_constraints(&mut self, columns: &[(&str, CellRef<'_>)]) -> Result<()> {
         for (name, value) in columns {
             if let Some(index) = self.value_columns.iter().position(|c| c.name == *name) {
-                self.check_datetime(index, value)?;
+                self.check_column_type(index, value)?;
             }
         }
         if self.constraints.is_empty() {
@@ -941,11 +965,26 @@ impl<'conn> FeatureWriter<'conn> {
         Ok(())
     }
 
-    /// Rejects a `DATETIME` that the strict form cannot store: one whose
-    /// offset moves its instant outside years 0 to 9999, or whose time of day
-    /// is out of range.
-    fn check_datetime<V: AsCheckable>(&self, index: usize, value: &V) -> Result<()> {
-        let Some(datetime) = value.datetime() else {
+    /// Rejects a value that a read of the column could not return
+    /// ([`is_storable`]), and a `DATETIME` that the strict form cannot store:
+    /// one whose offset moves its instant outside years 0 to 9999, or whose
+    /// time of day is out of range.
+    fn check_column_type<V: AsCheckable>(&self, index: usize, value: &V) -> Result<()> {
+        let Some(value) = value.typed() else {
+            return Ok(());
+        };
+        if let Some(column) = self.value_columns.get(index)
+            && let Some(declared) = &column.column_type
+            && !is_storable(value, declared, self.conversion)
+        {
+            return Err(Error::ColumnTypeViolation {
+                table_name: self.table_name.clone(),
+                column_name: column.name.clone(),
+                declared: declared.clone(),
+                value: describe(value),
+            });
+        }
+        let CellRef::DateTime(datetime) = value else {
             return Ok(());
         };
         // The conditions `DateTime::format_strict` fails on, without building
@@ -1105,11 +1144,14 @@ struct Shape<'s> {
     geometry: Option<&'s GeomTarget>,
 }
 
-/// One value column of the layer being written: its name as declared, and the
-/// same name quoted for use in a statement.
+/// One value column of the layer being written: its name as declared, the
+/// same name quoted for use in a statement, and its type.
 pub(crate) struct ValueColumn {
     pub(crate) name: String,
     pub(crate) quoted: String,
+    /// The declared type, or `None` if it is outside the spec vocabulary, in
+    /// which case the column accepts every value.
+    column_type: Option<ColumnType>,
 }
 
 /// Composes one of the four `INSERT` statements. Called once per writer.
@@ -1212,7 +1254,7 @@ fn build_partial_update_sql(shape: &Shape<'_>, columns: &[(&str, CellRef<'_>)]) 
 /// to build the statement's parameter list would copy every owned cell, which
 /// is the copy those bindings exist to avoid. An owned binding is therefore
 /// re-borrowed rather than duplicated.
-fn borrow_bind<'a>(bind: &'a ToSqlOutput<'_>) -> ToSqlOutput<'a> {
+pub(super) fn borrow_bind<'a>(bind: &'a ToSqlOutput<'_>) -> ToSqlOutput<'a> {
     match bind {
         ToSqlOutput::Borrowed(value) => ToSqlOutput::Borrowed(*value),
         ToSqlOutput::Owned(value) => ToSqlOutput::Borrowed(ValueRef::from(value)),

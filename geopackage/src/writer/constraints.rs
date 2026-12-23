@@ -2,9 +2,10 @@ use geopackage_core::schema::{ColumnConstraint, ConstraintKind};
 use rusqlite::types::ToSqlOutput;
 use rusqlite::{CachedStatement, Connection};
 
+use crate::value::{value_ref_to_bind, value_to_bind};
 use crate::{Layer, Result, Value, ValueRef as CellRef};
 
-use super::feature_writer::ValueColumn;
+use super::feature_writer::{ValueColumn, borrow_bind};
 
 /// The `gpkg_schema` constraints a writer checks its values against, one entry
 /// per value column and `None` where a column has none.
@@ -184,11 +185,15 @@ pub(crate) trait AsCheckable {
     /// This value, as a constraint sees it.
     fn as_checkable(&self) -> Checkable<'_>;
 
-    /// This value if it is a `DATETIME`, which the writer checks can be
-    /// stored in the strict form.
-    fn datetime(&self) -> Option<geopackage_core::datetime::DateTime> {
-        None
-    }
+    /// This value with its type, which the writer checks against the column's
+    /// declared type.
+    ///
+    /// `None` for a binding from an Arrow array. The array's type is checked
+    /// once per batch.
+    fn typed(&self) -> Option<CellRef<'_>>;
+
+    /// This value as a statement parameter, borrowed where possible.
+    fn bind(&self) -> ToSqlOutput<'_>;
 }
 
 impl AsCheckable for Value {
@@ -203,11 +208,12 @@ impl AsCheckable for Value {
         }
     }
 
-    fn datetime(&self) -> Option<geopackage_core::datetime::DateTime> {
-        match self {
-            Self::DateTime(value) => Some(*value),
-            _ => None,
-        }
+    fn typed(&self) -> Option<CellRef<'_>> {
+        Some(self.into())
+    }
+
+    fn bind(&self) -> ToSqlOutput<'_> {
+        value_to_bind(self)
     }
 }
 
@@ -223,11 +229,12 @@ impl AsCheckable for CellRef<'_> {
         }
     }
 
-    fn datetime(&self) -> Option<geopackage_core::datetime::DateTime> {
-        match self {
-            Self::DateTime(value) => Some(*value),
-            _ => None,
-        }
+    fn typed(&self) -> Option<CellRef<'_>> {
+        Some(*self)
+    }
+
+    fn bind(&self) -> ToSqlOutput<'_> {
+        value_ref_to_bind(*self)
     }
 }
 
@@ -248,5 +255,13 @@ impl AsCheckable for ToSqlOutput<'_> {
             },
             rusqlite::types::ValueRef::Blob(_) => Checkable::Unchecked,
         }
+    }
+
+    fn typed(&self) -> Option<CellRef<'_>> {
+        None
+    }
+
+    fn bind(&self) -> ToSqlOutput<'_> {
+        borrow_bind(self)
     }
 }

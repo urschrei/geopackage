@@ -20,6 +20,7 @@ While the version is below 1.0 the API may change in any release.
   each bound, as SQLite's RTree module does from 3.54.1. It used the rounding
   of earlier versions, which can be one step further out. Queries return the
   same rows, and `Layer::audit_spatial_index` accepts both.
+- **Breaking:** `Error` has a new variant, `ColumnTypeViolation`.
 
 ### Added
 
@@ -32,6 +33,13 @@ While the version is below 1.0 the API may change in any release.
   EPSG one with the WKT in the file. They gave its `srs_id` as an EPSG code,
   such as `EPSG:100000`, which readers cannot resolve. An EPSG SRS stored
   under another `srs_id` is identified by its EPSG code.
+- Every write rejects a value that a read of its column could not return, with
+  `Error::ColumnTypeViolation`: text that is not a number in an `INTEGER`
+  column, or a number in a `DATE` column, for example. SQLite stored it, and
+  each read of that row then failed. A value that SQLite converts to the
+  declared type, such as the text `12` in an `INTEGER` column, is still
+  accepted, and the layer's `ConversionOptions` apply as they do to a read. In
+  the C API the status is `GPKG_STATUS_INVALID_ARGUMENT`.
 - Displaying a `DateTime` whose `offset_minutes` is `i16::MIN` no longer
   overflows. In a build with overflow checks it panicked, which aborts a C
   caller.
