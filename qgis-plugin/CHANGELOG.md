@@ -13,6 +13,17 @@ shows.
 
 ## [Unreleased]
 
+## [0.15.3] - 2026-12-23
+
+This release is built with the library changes in the crates' 0.15.0.
+
+### Fixed
+
+- The data provider refuses to save a value that the column's declared type
+  does not accept, such as text that is not a number in an `INTEGER` column,
+  and reports the error. It stored the value, and each read of that feature
+  then failed.
+
 ## [0.15.2] - 2026-12-23
 
 ### Changed
@@ -66,7 +77,8 @@ This release is built with the library changes in the crates' 0.14.5.
   the file has no layers or tables, or it has more than one and the source
   must add `|layername=<name>`.
 
-[Unreleased]: https://github.com/urschrei/geopackage/compare/qgis-plugin-v0.15.2...HEAD
+[Unreleased]: https://github.com/urschrei/geopackage/compare/qgis-plugin-v0.15.3...HEAD
+[0.15.3]: https://github.com/urschrei/geopackage/compare/qgis-plugin-v0.15.2...qgis-plugin-v0.15.3
 [0.15.2]: https://github.com/urschrei/geopackage/compare/qgis-plugin-v0.15.1...qgis-plugin-v0.15.2
 [0.15.1]: https://github.com/urschrei/geopackage/compare/qgis-plugin-v0.15.0...qgis-plugin-v0.15.1
 [0.15.0]: https://github.com/urschrei/geopackage/compare/v0.14.4...qgis-plugin-v0.15.0
