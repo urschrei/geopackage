@@ -1,6 +1,5 @@
 use geo_traits::GeometryTrait;
 
-use crate::value::value_to_bind;
 use crate::{Result, Value};
 
 use super::feature_writer::FeatureWriter;
@@ -75,10 +74,7 @@ impl<W: AsRef<[u8]>> WritableRow for WkbRow<W> {
             values,
         }) = self;
         match geometry {
-            Some(wkb) => {
-                let binds: Vec<_> = values.iter().map(value_to_bind).collect();
-                writer.insert_wkb_bound(fid, wkb.as_ref(), &binds)
-            }
+            Some(wkb) => writer.insert_wkb_bound(fid, wkb.as_ref(), &values),
             None => writer.insert_row_owned(fid, &values).map(|fid| (fid, None)),
         }
     }

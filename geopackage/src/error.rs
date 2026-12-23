@@ -297,6 +297,24 @@ pub enum Error {
         /// The encoding the payload's header declared.
         format: geopackage_core::TileFormat,
     },
+    /// A written value that a read of its column could not return.
+    ///
+    /// SQLite stores any value in any column, converted by the column's
+    /// affinity if the conversion loses nothing. Text that is not a number is
+    /// stored as text in an `INTEGER` column, for example, and each read of
+    /// that row then fails with [`Self::ValueTypeMismatch`]. The writer returns
+    /// this error instead of storing the value.
+    #[error("{table_name}.{column_name} is declared {declared:?}, which does not accept {value}")]
+    ColumnTypeViolation {
+        /// The table written to.
+        table_name: String,
+        /// The column whose value was rejected.
+        column_name: String,
+        /// The column's declared GeoPackage type.
+        declared: geopackage_core::types::ColumnType,
+        /// The value, rendered for the message.
+        value: String,
+    },
     /// A written value that a `gpkg_schema` constraint on its column does not
     /// allow.
     ///

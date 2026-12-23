@@ -154,6 +154,7 @@ impl From<&Error> for Status {
             | Error::SelfParentedMetadata { .. }
             | Error::FloatCoverageScaled { .. } => Self::Constraint,
             Error::ValueTypeMismatch { .. }
+            | Error::ColumnTypeViolation { .. }
             | Error::ArrowValueMismatch { .. }
             | Error::NonBooleanInteger { .. }
             | Error::InvalidDateTimeValue { .. }
