@@ -20,6 +20,7 @@ on:
         description: The release tag to build and attach archives to, such as v0.11.1
         required: true
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - ".github/workflows/release.yml"
 
@@ -32,8 +33,13 @@ env:
 
 jobs:
   cli:
+    # On a pull request, not on a draft, and in a stack on the top one only: see
+    # ci.yml.
     if: >-
-      ${{ !startsWith(github.event.release.tag_name || inputs.tag || '', 'qgis-plugin-v') &&
+      ${{ !github.event.pull_request.draft &&
+      (github.event.pull_request.stack == null ||
+      github.event.pull_request.stack.position == github.event.pull_request.stack.size) &&
+      !startsWith(github.event.release.tag_name || inputs.tag || '', 'qgis-plugin-v') &&
       !startsWith(github.event.release.tag_name || inputs.tag || '', 'python-v') }}
     strategy:
       fail-fast: false

@@ -18,6 +18,7 @@ on:
     types: [published]
   workflow_dispatch:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - ".github/workflows/python.yml"
       - "geopackage-py/pyproject.toml"
@@ -33,7 +34,13 @@ permissions:
 jobs:
   # The other jobs need this one, so a crate or plugin release skips them all.
   tag:
-    if: ${{ github.event_name != 'release' || startsWith(github.event.release.tag_name, 'python-v') }}
+    # On a pull request, not on a draft, and in a stack on the top one only: see
+    # ci.yml.
+    if: >-
+      ${{ !github.event.pull_request.draft &&
+      (github.event.pull_request.stack == null ||
+      github.event.pull_request.stack.position == github.event.pull_request.stack.size) &&
+      (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'python-v')) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

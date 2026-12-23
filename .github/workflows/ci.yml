@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
 
 env:
   CARGO_TERM_COLOR: always
@@ -17,15 +18,29 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# Which jobs a pull request runs:
+#
+# - A draft runs none. `gh stack link` opens a stack's pull requests as drafts
+#   and then links them, so a run that starts when one is marked ready has the
+#   stack's metadata. A run that starts earlier does not.
+# - In a stack, the macOS and Windows legs and the slow jobs run on the top
+#   pull request only. An atomic stack merge lands exactly the top one's tree,
+#   so the trees below it never reach main. The account can run five macOS
+#   jobs at once, and a stack that ran them at each level would queue for them.
+# - The Linux jobs run at each level, to show which commit a failure is from.
+#
+# An ordinary pull request and a push to main have no stack metadata, and run
+# everything.
 jobs:
   # `--all-features` includes `bundled`, so this matrix builds the vendored
   # SQLite amalgamation everywhere, which is also the only way Windows can
   # build at all (it has no system SQLite).
   test:
+    if: ${{ !github.event.pull_request.draft }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: ${{ fromJSON((github.event.pull_request.stack == null || github.event.pull_request.stack.position == github.event.pull_request.stack.size) && '["ubuntu-latest", "macos-latest", "windows-latest"]' || '["ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -43,10 +58,11 @@ jobs:
   # would spread that through a plain `--workspace` build, so the CLI is
   # excluded here and tested system-linked in a second step.
   test-system-sqlite:
+    if: ${{ !github.event.pull_request.draft }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: ${{ fromJSON((github.event.pull_request.stack == null || github.event.pull_request.stack.position == github.event.pull_request.stack.size) && '["ubuntu-latest", "macos-latest"]' || '["ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -66,10 +82,11 @@ jobs:
   # publishes no 3.9 builds for Windows, for macOS on arm64 (which
   # macos-latest is), or for Ubuntu 26.04 (which ubuntu-latest now is).
   python:
+    if: ${{ !github.event.pull_request.draft }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: ${{ fromJSON((github.event.pull_request.stack == null || github.event.pull_request.stack.position == github.event.pull_request.stack.size) && '["ubuntu-latest", "macos-latest", "windows-latest"]' || '["ubuntu-latest"]') }}
         python: ["3.14"]
         include:
           - os: ubuntu-24.04
@@ -96,6 +113,7 @@ jobs:
   # The QGIS plugin, under headless QGIS from the distribution's packages
   # (3.34 on Ubuntu 24.04), with the system Python QGIS is built against.
   qgis-plugin:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -122,6 +140,8 @@ jobs:
   # builds the provider and runs the plugin's tests, the provider tests
   # against both the Python and the native provider.
   native-provider:
+    # Top of a stack only; see above.
+    if: ${{ !github.event.pull_request.draft && (github.event.pull_request.stack == null || github.event.pull_request.stack.position == github.event.pull_request.stack.size) }}
     strategy:
       fail-fast: false
       matrix:
@@ -238,6 +258,7 @@ jobs:
           QT_QPA_PLATFORM: offscreen
 
   msrv:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -248,6 +269,7 @@ jobs:
       - run: cargo check --workspace --all-features
 
   lint:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -265,6 +287,7 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
 
   docs:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     env:
       RUSTDOCFLAGS: -D warnings
@@ -283,8 +306,8 @@ jobs:
       - run: mdbook build docs/book
 
   fuzz-build:
-    # Top-of-stack only; see c-abi.
-    if: github.event.pull_request.stack == null || github.event.pull_request.stack.position == github.event.pull_request.stack.size
+    # Top of a stack only; see above.
+    if: ${{ !github.event.pull_request.draft && (github.event.pull_request.stack == null || github.event.pull_request.stack.position == github.event.pull_request.stack.size) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -302,14 +325,9 @@ jobs:
   # of the workspace does not. `GPKG_FFI_REQUIRE_C_TESTS` turns the tests'
   # skip-if-missing behaviour into a failure, so a missing tool here is a red
   # build rather than a gate that quietly stopped running.
-  # Like the other slow jobs below, gated to the top of a PR stack: an atomic
-  # stack merge lands exactly the top PR's tree, so runs on the intermediate
-  # trees verify states that never reach main. Null-first so ordinary PRs,
-  # pushes to main, and repos without stack metadata run everything. The fast
-  # jobs above stay ungated at every level; they are what localises a failure
-  # to its commit.
   c-abi:
-    if: github.event.pull_request.stack == null || github.event.pull_request.stack.position == github.event.pull_request.stack.size
+    # Top of a stack only; see above.
+    if: ${{ !github.event.pull_request.draft && (github.event.pull_request.stack == null || github.event.pull_request.stack.position == github.event.pull_request.stack.size) }}
     strategy:
       fail-fast: false
       matrix:
@@ -359,8 +377,8 @@ jobs:
   # with the close refusal removed, ASan reports a heap-use-after-free, so this
   # job is the thing standing between that design and a silent regression.
   sanitizers:
-    # Top-of-stack only; see c-abi.
-    if: github.event.pull_request.stack == null || github.event.pull_request.stack.position == github.event.pull_request.stack.size
+    # Top of a stack only; see above.
+    if: ${{ !github.event.pull_request.draft && (github.event.pull_request.stack == null || github.event.pull_request.stack.position == github.event.pull_request.stack.size) }}
     runs-on: ubuntu-latest
     env:
       RUSTFLAGS: "-D warnings -Zsanitizer=address"
@@ -394,8 +412,8 @@ jobs:
   # ordinary test run. Until 1.0 a diff here is a prompt to confirm the change
   # was meant, not a refusal.
   public-api:
-    # Top-of-stack only; see c-abi.
-    if: github.event.pull_request.stack == null || github.event.pull_request.stack.position == github.event.pull_request.stack.size
+    # Top of a stack only; see above.
+    if: ${{ !github.event.pull_request.draft && (github.event.pull_request.stack == null || github.event.pull_request.stack.position == github.event.pull_request.stack.size) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -412,8 +430,8 @@ jobs:
   # covering argument validation and string ownership. The rest is the
   # sanitizer's job above; neither tool covers the other's ground.
   miri:
-    # Top-of-stack only; see c-abi.
-    if: github.event.pull_request.stack == null || github.event.pull_request.stack.position == github.event.pull_request.stack.size
+    # Top of a stack only; see above.
+    if: ${{ !github.event.pull_request.draft && (github.event.pull_request.stack == null || github.event.pull_request.stack.position == github.event.pull_request.stack.size) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
