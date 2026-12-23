@@ -5,7 +5,7 @@ use rusqlite::{CachedStatement, Connection};
 use crate::value::{value_ref_to_bind, value_to_bind};
 use crate::{Layer, Result, Value, ValueRef as CellRef};
 
-use super::feature_writer::{ValueColumn, borrow_bind};
+use super::feature_writer::ValueColumn;
 
 /// The `gpkg_schema` constraints a writer checks its values against, one entry
 /// per value column and `None` where a column has none.
@@ -263,5 +263,21 @@ impl AsCheckable for ToSqlOutput<'_> {
 
     fn bind(&self) -> ToSqlOutput<'_> {
         borrow_bind(self)
+    }
+}
+
+/// Re-borrows a prepared binding so it can be chained with owned ones.
+///
+/// The columnar path hands over a slice of bindings it still owns. Cloning them
+/// to build the statement's parameter list would copy every owned cell, which
+/// is the copy those bindings exist to avoid. An owned binding is therefore
+/// re-borrowed rather than duplicated.
+fn borrow_bind<'a>(bind: &'a ToSqlOutput<'_>) -> ToSqlOutput<'a> {
+    match bind {
+        ToSqlOutput::Borrowed(value) => ToSqlOutput::Borrowed(*value),
+        ToSqlOutput::Owned(value) => ToSqlOutput::Borrowed(value.into()),
+        // `ToSqlOutput` is non-exhaustive; nothing this crate builds reaches
+        // here, and the remaining variants are all cheap to copy.
+        other => other.clone(),
     }
 }

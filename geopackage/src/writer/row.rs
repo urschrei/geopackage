@@ -75,7 +75,7 @@ impl<W: AsRef<[u8]>> WritableRow for WkbRow<W> {
         }) = self;
         match geometry {
             Some(wkb) => writer.insert_wkb_bound(fid, wkb.as_ref(), &values),
-            None => writer.insert_row_owned(fid, &values).map(|fid| (fid, None)),
+            None => writer.insert_row_bound(fid, &values).map(|fid| (fid, None)),
         }
     }
 }
@@ -85,7 +85,7 @@ impl<G: GeometryTrait<T = f64>> WritableRow for NewFeature<G> {
         match &self.geometry {
             Some(geometry) => writer.insert_returning_envelope(self.fid, geometry, &self.values),
             None => writer
-                .insert_row_owned(self.fid, &self.values)
+                .insert_row_bound(self.fid, &self.values)
                 .map(|fid| (fid, None)),
         }
     }

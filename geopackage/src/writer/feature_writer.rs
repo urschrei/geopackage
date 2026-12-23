@@ -10,8 +10,8 @@ use rusqlite::{CachedStatement, Connection, Params, params_from_iter};
 
 use crate::extensions;
 use crate::transaction::WriteTransaction;
-use crate::value::{describe, is_storable, value_ref_to_bind, value_to_bind};
-use crate::{ConversionOptions, Error, Layer, Result, Value, ValueRef as CellRef};
+use crate::value::{describe, is_storable, value_ref_to_bind};
+use crate::{ConversionOptions, Error, Layer, Result, ValueRef as CellRef};
 
 use super::constraints::{AsCheckable, Checkable, ColumnConstraints};
 
@@ -250,8 +250,8 @@ impl<'conn> FeatureWriter<'conn> {
     /// Values are borrowed. A row read from one layer binds straight into
     /// another without its text and blob cells being copied, and a literal
     /// needs no allocation: write `ValueRef::Text("a")` rather than
-    /// `Value::Text("a".to_owned())`. Convert an owned [`Value`] with
-    /// `ValueRef::from`.
+    /// `Value::Text("a".to_owned())`. Convert an owned
+    /// [`Value`](crate::Value) with `ValueRef::from`.
     ///
     /// # Errors
     ///
@@ -269,14 +269,8 @@ impl<'conn> FeatureWriter<'conn> {
         geometry: &G,
         values: &[CellRef<'_>],
     ) -> Result<i64> {
-        self.check_constraints(values)?;
-        self.insert_geometry_binds(
-            fid,
-            geometry,
-            values.len(),
-            values.iter().copied().map(value_ref_to_bind),
-        )
-        .map(|(assigned, _)| assigned)
+        self.insert_returning_envelope(fid, geometry, values)
+            .map(|(assigned, _)| assigned)
     }
 
     /// Inserts a feature whose geometry is already ISO WKB, returning its
@@ -304,42 +298,8 @@ impl<'conn> FeatureWriter<'conn> {
         wkb: &[u8],
         values: &[CellRef<'_>],
     ) -> Result<i64> {
-        self.check_value_count(values.len())?;
-        self.check_constraints(values)?;
-        let geom = self
-            .geometry
-            .as_ref()
-            .ok_or_else(|| Error::NoGeometryColumn {
-                table_name: self.table_name.clone(),
-            })?;
-        let encoded = encode_gpb_from_wkb(wkb, geom.srs_id).map_err(|e| Error::Core(e.into()))?;
-        let has_z = matches!(encoded.dimensions, Dimensions::Xyz | Dimensions::Xyzm);
-        let has_m = matches!(encoded.dimensions, Dimensions::Xym | Dimensions::Xyzm);
-        self.check_zm("z", geom.z, has_z, &geom.name)?;
-        self.check_zm("m", geom.m, has_m, &geom.name)?;
-
-        let assigned = self.exec_insert(
-            fid.is_some(),
-            true,
-            params_from_iter(
-                fid.map(|id| ToSqlOutput::Borrowed(ValueRef::Integer(id)))
-                    .into_iter()
-                    .chain(values.iter().copied().map(value_ref_to_bind))
-                    .chain(std::iter::once(ToSqlOutput::Owned(SqlValue::Blob(
-                        encoded.blob,
-                    )))),
-            ),
-            fid,
-        )?;
-        if let Some(envelope) = encoded.xy_envelope {
-            self.bbox.add(envelope);
-            self.bbox_dirty = true;
-        }
-        // After the row is in, so a rejected insert does not register a type
-        // the table does not hold.
-        self.geometry_types.extend(encoded.extension_types);
-        self.dirty = true;
-        Ok(assigned)
+        self.insert_wkb_bound(fid, wkb, values)
+            .map(|(assigned, _)| assigned)
     }
 
     /// Like [`Self::insert`], but also returns the geometry's XY envelope
@@ -347,36 +307,14 @@ impl<'conn> FeatureWriter<'conn> {
     ///
     /// The bulk write path uses the envelope to accumulate RTree entries
     /// without a second `ST_*` scan of the table.
-    pub(crate) fn insert_returning_envelope<G: GeometryTrait<T = f64>>(
+    pub(crate) fn insert_returning_envelope<G: GeometryTrait<T = f64>, V: AsCheckable>(
         &mut self,
         fid: Option<i64>,
         geometry: &G,
-        values: &[Value],
+        values: &[V],
     ) -> Result<(i64, Option<[f64; 4]>)> {
+        self.check_value_count(values.len())?;
         self.check_constraints(values)?;
-        self.insert_geometry_binds(
-            fid,
-            geometry,
-            values.len(),
-            values.iter().map(value_to_bind),
-        )
-    }
-
-    /// The shared body of the geometry inserts. It takes its bindings as an
-    /// iterator, so both an owned `&[Value]` and a borrowed `&[ValueRef]` reach
-    /// it without being collected into a vector first.
-    fn insert_geometry_binds<'v, G, I>(
-        &mut self,
-        fid: Option<i64>,
-        geometry: &G,
-        count: usize,
-        binds: I,
-    ) -> Result<(i64, Option<[f64; 4]>)>
-    where
-        G: GeometryTrait<T = f64>,
-        I: Iterator<Item = ToSqlOutput<'v>>,
-    {
-        self.check_value_count(count)?;
         let (blob, xy) = self.encode_geometry(geometry)?;
         // Bound straight from the caller's values and the freshly encoded blob,
         // in one chained iterator: no vector of bindings per row, and no copy
@@ -387,7 +325,7 @@ impl<'conn> FeatureWriter<'conn> {
             params_from_iter(
                 fid.map(|id| ToSqlOutput::Borrowed(ValueRef::Integer(id)))
                     .into_iter()
-                    .chain(binds)
+                    .chain(values.iter().map(AsCheckable::bind))
                     .chain(std::iter::once(ToSqlOutput::Owned(SqlValue::Blob(blob)))),
             ),
             fid,
@@ -403,8 +341,8 @@ impl<'conn> FeatureWriter<'conn> {
     /// Inserts a feature whose geometry is already ISO WKB.
     ///
     /// This is the counterpart of [`Self::insert_returning_envelope`] for
-    /// [`crate::Layer::write_all_wkb`], which has [`Value`]s, and for the
-    /// columnar path, which has bindings. An Arrow batch already stores every
+    /// [`crate::Layer::write_all_wkb`], which has [`crate::Value`]s, and for
+    /// the columnar path, which has bindings. An Arrow batch already stores every
     /// string and blob contiguously, so a binding that borrows from the batch
     /// costs nothing, whereas building a `Value` would allocate and copy per
     /// cell. Only `DATE` and `DATETIME` have to be owned, because they are
@@ -459,19 +397,19 @@ impl<'conn> FeatureWriter<'conn> {
             self.bbox.add(envelope);
             self.bbox_dirty = true;
         }
-        // As in `insert_wkb`: recorded once the row is in.
+        // After the row is in, so a rejected insert does not register a type
+        // the table does not hold.
         self.geometry_types.extend(encoded.extension_types);
         self.dirty = true;
         Ok((assigned, encoded.xy_envelope))
     }
 
     /// Like [`Self::insert_wkb_bound`], for a row with no geometry.
-    #[cfg(feature = "arrow")]
     #[hotpath::measure(label = "FeatureWriter::insert_row_bound")]
-    pub(crate) fn insert_row_bound(
+    pub(crate) fn insert_row_bound<V: AsCheckable>(
         &mut self,
         fid: Option<i64>,
-        values: &[rusqlite::types::ToSqlOutput<'_>],
+        values: &[V],
     ) -> Result<i64> {
         self.check_value_count(values.len())?;
         self.check_constraints(values)?;
@@ -481,7 +419,7 @@ impl<'conn> FeatureWriter<'conn> {
             params_from_iter(
                 fid.map(|id| ToSqlOutput::Borrowed(ValueRef::Integer(id)))
                     .into_iter()
-                    .chain(values.iter().map(borrow_bind)),
+                    .chain(values.iter().map(AsCheckable::bind)),
             ),
             fid,
         )?;
@@ -499,40 +437,7 @@ impl<'conn> FeatureWriter<'conn> {
     ///   accept its value.
     #[hotpath::measure(label = "FeatureWriter::insert_row")]
     pub fn insert_row(&mut self, fid: Option<i64>, values: &[CellRef<'_>]) -> Result<i64> {
-        self.check_constraints(values)?;
-        self.insert_row_binds(
-            fid,
-            values.len(),
-            values.iter().copied().map(value_ref_to_bind),
-        )
-    }
-
-    /// Like [`Self::insert_row`], for a caller with owned values.
-    pub(crate) fn insert_row_owned(&mut self, fid: Option<i64>, values: &[Value]) -> Result<i64> {
-        self.check_constraints(values)?;
-        self.insert_row_binds(fid, values.len(), values.iter().map(value_to_bind))
-    }
-
-    /// The shared body of the geometryless inserts. As with
-    /// [`Self::insert_geometry_binds`], the bindings arrive as an iterator so
-    /// neither caller has to collect them first.
-    fn insert_row_binds<'v, I>(&mut self, fid: Option<i64>, count: usize, binds: I) -> Result<i64>
-    where
-        I: Iterator<Item = ToSqlOutput<'v>>,
-    {
-        self.check_value_count(count)?;
-        let assigned = self.exec_insert(
-            fid.is_some(),
-            false,
-            params_from_iter(
-                fid.map(|id| ToSqlOutput::Borrowed(ValueRef::Integer(id)))
-                    .into_iter()
-                    .chain(binds),
-            ),
-            fid,
-        )?;
-        self.dirty = true;
-        Ok(assigned)
+        self.insert_row_bound(fid, values)
     }
 
     /// Updates the feature `fid`, setting its geometry and values. Returns
@@ -1246,20 +1151,4 @@ fn build_partial_update_sql(shape: &Shape<'_>, columns: &[(&str, CellRef<'_>)]) 
         assignments.join(", "),
         shape.pk_expr
     ))
-}
-
-/// Re-borrows a prepared binding so it can be chained with owned ones.
-///
-/// The columnar path hands over a slice of bindings it still owns. Cloning them
-/// to build the statement's parameter list would copy every owned cell, which
-/// is the copy those bindings exist to avoid. An owned binding is therefore
-/// re-borrowed rather than duplicated.
-pub(super) fn borrow_bind<'a>(bind: &'a ToSqlOutput<'_>) -> ToSqlOutput<'a> {
-    match bind {
-        ToSqlOutput::Borrowed(value) => ToSqlOutput::Borrowed(*value),
-        ToSqlOutput::Owned(value) => ToSqlOutput::Borrowed(ValueRef::from(value)),
-        // `ToSqlOutput` is non-exhaustive; nothing this crate builds reaches
-        // here, and the remaining variants are all cheap to copy.
-        other => other.clone(),
-    }
 }
