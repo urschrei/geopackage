@@ -26,7 +26,7 @@ thiserror = "2"
 # each crate's `bundled` feature opts into the vendored amalgamation instead.
 # `array` is the `rarray` table-valued function, which the Arrow bounding-box
 # read binds a page's candidate ids through (see `arrow::read`).
-rusqlite = { version = "0.43", features = ["array", "functions", "limits"] }
+rusqlite = { version = "0.44", features = ["array", "functions", "limits"] }
 tempfile = "3"
 wkb = "0.9.3"
 geo-traits = "0.3"
