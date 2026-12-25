@@ -535,7 +535,6 @@ mod layer;
 mod metadata;
 mod open;
 mod options;
-mod packed;
 mod related;
 mod repair;
 mod schema;

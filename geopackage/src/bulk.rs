@@ -10,7 +10,7 @@
 //! cost, because it still inserted every entry through the module one row at a
 //! time.
 //!
-//! The tree is now built directly. [`crate::packed`] lays out the
+//! The tree is now built directly. [`geopackage_core::rtree`] lays out the
 //! `rtree_%_node` / `_rowid` / `_parent` contents in memory from the entry set,
 //! and this module writes them as ordinary rows. The build uses no RTree module
 //! logic, no `ST_*` calls, no triggers and no scratch database.
@@ -57,14 +57,14 @@
 
 use geopackage_core::geometry;
 use geopackage_core::ident::quote;
+use geopackage_core::rtree::{NodeSink, NodeSize};
 use geopackage_core::triggers;
 use rusqlite::Connection;
 use rusqlite::config::DbConfig;
 use rusqlite::types::ValueRef;
 
-use crate::Result;
-use crate::packed::{self, NodeSink};
 use crate::transaction::WriteTransaction;
+use crate::{Error, Result};
 
 /// Default candidate-row count at or above which
 /// [`crate::Layer::create_spatial_index`] and [`crate::Layer::write_all`] choose
@@ -177,8 +177,9 @@ impl Default for BulkIndexOptions {
 /// Through 0.5 the default read the whole index back and ran `rtreecheck`
 /// over it. That costs about **45% of the build**: roughly 745 ms of a 1593 ms
 /// build at one million points, split about evenly between the two checks.
-/// The cost was worth paying while `crate::packed` was new, because it writes
-/// an RTree by hand into a format SQLite does not document as an interface.
+/// The cost was worth paying while `geopackage_core::rtree` was new, because it
+/// writes an RTree by hand into a format SQLite does not document as an
+/// interface.
 ///
 /// The packer now has enough history for the check to be opt-in rather than
 /// paid by everyone. Turn it back on if you are writing files that matter or
@@ -296,7 +297,7 @@ where
     F: FnOnce(&Connection) -> Result<()>,
 {
     // Nothing in the build needs autocommit: the tree is constructed in memory
-    // by `packed::pack` and written as ordinary rows, so unlike the previous
+    // by `rtree::pack_into` and written as ordinary rows, so unlike the previous
     // `ATTACH`ed scratch database this can all sit inside one transaction.
     let tx = WriteTransaction::begin(conn)?;
     let path = fill_index_in_transaction(
@@ -464,7 +465,7 @@ fn envelope_of(blob: &[u8]) -> std::result::Result<Option<[f64; 4]>, geopackage_
 /// reopens an existing index: it takes the node size from `length(data)` of
 /// node 1 and rejects any node that differs. Reading it keeps the two
 /// definitions from drifting apart.
-fn node_size(conn: &Connection, rtree: &str) -> Result<usize> {
+fn node_size(conn: &Connection, rtree: &str) -> Result<NodeSize> {
     let size: i64 = conn.query_row(
         &format!(
             "SELECT length(data) FROM {} WHERE nodeno = 1",
@@ -473,7 +474,7 @@ fn node_size(conn: &Connection, rtree: &str) -> Result<usize> {
         [],
         |r| r.get(0),
     )?;
-    Ok(usize::try_from(size).unwrap_or(0))
+    Ok(NodeSize::new(usize::try_from(size).unwrap_or(0))?)
 }
 
 /// Lifts SQLite's defensive flag for the duration of the direct shadow-table
@@ -522,7 +523,7 @@ fn write_packed(
     conn: &Connection,
     rtree: &str,
     entries: &[(i64, [f64; 4])],
-    node_size: usize,
+    node_size: NodeSize,
     fill_factor: f64,
 ) -> Result<()> {
     let node_table = quote(&format!("{rtree}_node"))?;
@@ -540,7 +541,7 @@ fn write_packed(
         parent_sql: format!("INSERT INTO {parent_table} VALUES (?1, ?2)"),
         rowid_buffer: Vec::with_capacity(entries.len()),
     };
-    packed::pack_into(entries, node_size, fill_factor, &mut sink)?;
+    geopackage_core::rtree::pack_into(entries, node_size, fill_factor, &mut sink)?;
     sink.flush()
 }
 
@@ -579,6 +580,8 @@ impl ShadowTables<'_> {
 }
 
 impl NodeSink for ShadowTables<'_> {
+    type Error = Error;
+
     fn node(&mut self, nodeno: i64, blob: &[u8]) -> Result<()> {
         self.conn
             .prepare_cached(&self.node_sql)?
@@ -605,7 +608,8 @@ impl NodeSink for ShadowTables<'_> {
 /// [`BulkVerification::None`] passes without reading anything. Every other
 /// level passes only when the index contains exactly one row per accumulated
 /// entry (checked by row count and a bijection on `id`) and each stored bound
-/// covers the true envelope, as [`crate::packed::entry_covers`] defines it.
+/// covers the true envelope, as [`geopackage_core::rtree::entry_covers`]
+/// defines it.
 /// [`BulkVerification::Structure`] also requires `rtreecheck` to report `ok`,
 /// and [`BulkVerification::Database`] also requires `PRAGMA integrity_check`
 /// to report `ok`. The RTree stores `f32` bounds, with minima rounded down and
@@ -668,7 +672,7 @@ fn gate(
             return Ok(false);
         }
         hits += 1;
-        if !crate::packed::entry_covers(
+        if !geopackage_core::rtree::entry_covers(
             [s_min_x, s_max_x, s_min_y, s_max_y],
             [min_x, max_x, min_y, max_y],
         ) {

@@ -144,7 +144,7 @@
 //! This was not always so. The rebuild used to run in its own transaction
 //! because it built the index in an `ATTACH`ed scratch database, and `ATTACH`
 //! requires autocommit. That left a window in which a crash committed the rows
-//! but not the index. Building the tree directly ([`crate::packed`]) removed
+//! but not the index. Building the tree directly ([`geopackage_core::rtree`]) removed
 //! the `ATTACH`, and with it the window. [`Layer::spatial_index_status`] and
 //! [`Layer::repair_spatial_index`] still exist and still recover a
 //! [`crate::SpatialIndexStatus::Stale`] index, since a file can arrive from

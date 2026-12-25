@@ -1,11 +1,17 @@
-//! Builds SQLite RTree shadow-table contents directly.
+//! Builds the contents of a SQLite RTree index's shadow tables, and reads the
+//! bounds back.
 //!
-//! SQLite's RTree module has no bulk-load entry point. The bulk build used to
-//! insert every entry into a scratch RTree one row at a time and copy the
-//! result. Those inserts, not the surrounding work, dominated the build (3.03 s
-//! of 4.87 s for 1M points), because each one descends the tree and may split
-//! nodes. This module bypasses the RTree module and writes the node blobs
-//! itself, bottom-up, from a spatially sorted entry set.
+//! [`pack_into`] turns a set of envelopes into the rows of the three tables
+//! behind an `rtree` virtual table: `%_node`, `%_rowid` and `%_parent`. It
+//! passes each row to a [`NodeSink`], which the caller implements to store
+//! them. The tables, triggers and names of a GeoPackage spatial index are in
+//! [`crate::triggers`].
+//!
+//! SQLite's RTree module has no bulk-load entry point. It inserts one row at a
+//! time, and each insert descends the tree and may split nodes. In a build that
+//! filled a scratch RTree and copied the result, the inserts took 3.03 s of
+//! 4.87 s for 1M points. This module bypasses the RTree module and writes the
+//! node blobs itself, bottom-up, from a spatially sorted entry set.
 //!
 //! # Node format
 //!
@@ -28,9 +34,7 @@
 //!
 //! # What `rtreecheck` requires
 //!
-//! At [`BulkVerification::Structure`](crate::BulkVerification::Structure) and
-//! above, the gate runs `rtreecheck()` over the result, so the output must pass
-//! every check it makes:
+//! The output passes every check that SQLite's `rtreecheck()` makes:
 //!
 //! - `4 + ncell * 24 <= node_size`
 //! - `min <= max` on every dimension of every cell
@@ -40,11 +44,49 @@
 //! - the row counts of those two tables equal the number of leaf and internal
 //!   cells respectively
 //!
-//! It does **not** require any minimum node fill, so by default nodes are
-//! packed full ([`DEFAULT_FILL_FACTOR`]).
+//! It does **not** require any minimum node fill, so nodes can be packed full.
+//!
+//! # Example
+//!
+//! Pack two points and read the bounds of the index from its root node:
+//!
+//! ```
+//! use geopackage_core::rtree::{self, NodeSink, NodeSize};
+//! use std::convert::Infallible;
+//!
+//! /// Keeps the `%_node` rows, and drops the other two tables.
+//! #[derive(Default)]
+//! struct Nodes(Vec<(i64, Vec<u8>)>);
+//!
+//! impl NodeSink for Nodes {
+//!     type Error = Infallible;
+//!
+//!     fn node(&mut self, nodeno: i64, blob: &[u8]) -> Result<(), Infallible> {
+//!         self.0.push((nodeno, blob.to_vec()));
+//!         Ok(())
+//!     }
+//!     fn rowid(&mut self, _: i64, _: i64) -> Result<(), Infallible> {
+//!         Ok(())
+//!     }
+//!     fn parent(&mut self, _: i64, _: i64) -> Result<(), Infallible> {
+//!         Ok(())
+//!     }
+//! }
+//!
+//! # fn main() -> Result<(), geopackage_core::Error> {
+//! let entries = [(1, [0.0, 0.0, 5.0, 5.0]), (2, [3.0, 3.0, -1.0, -1.0])];
+//! let mut nodes = Nodes::default();
+//! let Ok(()) = rtree::pack_into(&entries, NodeSize::new(1228)?, 1.0, &mut nodes);
+//!
+//! // Both points fit in the root, which is node 1.
+//! let [(1, root)] = nodes.0.as_slice() else {
+//!     panic!("expected one node");
+//! };
+//! assert_eq!(rtree::node_bounds(root)?, Some([0.0, 3.0, -1.0, 5.0]));
+//! # Ok(()) }
+//! ```
 
-use crate::Result;
-use crate::bulk::DEFAULT_FILL_FACTOR;
+use crate::Error;
 
 /// Bytes per cell in a 2-D RTree: an 8-byte id plus four 4-byte coordinates.
 const BYTES_PER_CELL: usize = 24;
@@ -61,48 +103,99 @@ const RND_AWAY: f64 = 1.0 + 1.0 / 8_388_608.0;
 /// The tree is streamed rather than returned, so peak memory does not include
 /// a copy of every node blob and every rowid mapping on top of the entry set.
 /// At 10M rows those two together are several hundred megabytes.
-pub(crate) trait NodeSink {
+pub trait NodeSink {
+    /// The error returned when a row cannot be stored. It ends the build.
+    type Error;
+
     /// One `%_node` row: the node number and its blob.
-    fn node(&mut self, nodeno: i64, blob: &[u8]) -> Result<()>;
+    fn node(&mut self, nodeno: i64, blob: &[u8]) -> Result<(), Self::Error>;
     /// One `%_rowid` row: an indexed row's id and the leaf containing it.
-    fn rowid(&mut self, rowid: i64, nodeno: i64) -> Result<()>;
+    fn rowid(&mut self, rowid: i64, nodeno: i64) -> Result<(), Self::Error>;
     /// One `%_parent` row: a non-root node and its parent.
-    fn parent(&mut self, nodeno: i64, parentnode: i64) -> Result<()>;
+    fn parent(&mut self, nodeno: i64, parentnode: i64) -> Result<(), Self::Error>;
+}
+
+/// The byte length of every node blob in one RTree.
+///
+/// SQLite derives it from the page size when it creates an index, and reads it
+/// from the length of the root node when it opens one. Take it from the root
+/// node of the index to be filled, `length(data)` of node 1, so that the two
+/// cannot disagree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NodeSize(usize);
+
+impl NodeSize {
+    /// The smallest node that can form a tree: a header and two cells. With one
+    /// cell to a node, each level has as many nodes as the level below, and
+    /// there is no root.
+    const MIN: usize = NODE_HEADER + 2 * BYTES_PER_CELL;
+    /// The largest number of cells that the header's 16-bit count can state.
+    const MAX: usize = NODE_HEADER + u16::MAX as usize * BYTES_PER_CELL;
+
+    /// Creates a node size from a length in bytes.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidNodeSize`] for a length below 52 bytes, which has no
+    /// room for two cells, or above 1,572,844, whose cells the node header
+    /// cannot count.
+    pub fn new(bytes: usize) -> Result<Self, Error> {
+        if (Self::MIN..=Self::MAX).contains(&bytes) {
+            Ok(Self(bytes))
+        } else {
+            Err(Error::InvalidNodeSize(bytes))
+        }
+    }
+
+    /// Returns the length in bytes.
+    #[must_use]
+    pub fn bytes(self) -> usize {
+        self.0
+    }
+
+    /// Returns the number of cells that fit in a node, at least 2.
+    fn capacity(self) -> usize {
+        (self.0 - NODE_HEADER) / BYTES_PER_CELL
+    }
 }
 
 /// Builds an RTree over `entries` (`(rowid, [min_x, max_x, min_y, max_y])` in
 /// `f64`) and streams it into `sink`.
 ///
-/// `node_size` is the byte length the RTree module expects every node blob to
-/// have. Read it from the freshly created index rather than re-deriving it, so
-/// the two cannot disagree.
+/// Each rowid must be unique, and each envelope must have `min <= max` on both
+/// axes. The bounds are rounded outward to `f32`, so a stored box contains the
+/// envelope it was given.
 ///
 /// `fill_factor` is the fraction of each node's capacity to use, in `(0, 1]`.
 /// Packing full gives the smallest tree and the best queries, but leaves no room
 /// for later inserts, which then split immediately. Lower it when the index will
-/// be appended to after the bulk load.
+/// be appended to after the bulk load. A value outside the range is clamped to
+/// it, NaN packs full, and a node always has room for two cells.
 ///
 /// An empty entry set still produces the root node, which the RTree module
 /// requires to exist: a leaf at depth 0 with no cells.
-pub(crate) fn pack_into<S: NodeSink>(
+///
+/// # Errors
+///
+/// The first error `sink` returns. The rows passed to it before that are not a
+/// complete tree.
+pub fn pack_into<S: NodeSink>(
     entries: &[(i64, [f64; 4])],
-    node_size: usize,
+    node_size: NodeSize,
     fill_factor: f64,
     sink: &mut S,
-) -> Result<()> {
-    let capacity = node_size.saturating_sub(NODE_HEADER) / BYTES_PER_CELL;
-    debug_assert!(capacity > 0, "node size {node_size} fits no cells");
+) -> Result<(), S::Error> {
+    let capacity = node_size.capacity();
     // Entries per node: the requested fraction of capacity, but never more than
     // the format allows and never fewer than 2.
     //
     // The lower bound is load-bearing, not defensive tidying. With a fanout of 1
     // each level above the leaves is the same size as the one below it, so the
     // tree has no top and [`level_sizes`] cannot terminate. A fill factor of 0,
-    // a negative one, or NaN all reduce to 1 here without it: `NAN.clamp(..)` is
-    // NaN, `NAN.round()` is NaN, and `NAN.max(1.0)` is 1.0.
+    // or a negative one, reduces to 0 here without it.
     let per_node = {
         let requested = if fill_factor.is_nan() {
-            DEFAULT_FILL_FACTOR
+            1.0
         } else {
             fill_factor.clamp(f64::MIN_POSITIVE, 1.0)
         };
@@ -112,10 +205,10 @@ pub(crate) fn pack_into<S: NodeSink>(
             reason = "`requested` is positive and at most 1, so `scaled` lies in [0, capacity] and rounds to a non-negative value"
         )]
         let rounded = scaled.round() as usize;
-        rounded.clamp(2.min(capacity), capacity.max(1))
+        rounded.clamp(2, capacity)
     };
 
-    let mut blob = Vec::with_capacity(node_size);
+    let mut blob = Vec::with_capacity(node_size.bytes());
 
     if entries.is_empty() {
         encode_node_into(&mut blob, 0, &[], node_size);
@@ -193,8 +286,8 @@ pub(crate) fn pack_into<S: NodeSink>(
     // Reused across leaves: `encode_node_into` wants the cells without their
     // sort keys, and one node's worth is at most `per_node` of them.
     let mut cells: Vec<Cell> = Vec::with_capacity(per_node);
-    for (index, chunk) in keyed.chunks(per_node).enumerate() {
-        let nodeno = base + i64::try_from(index).unwrap_or(0);
+    let leaves = (base..).zip(keyed.chunks(per_node));
+    for (nodeno, chunk) in leaves {
         cells.clear();
         cells.extend(chunk.iter().map(|(_, cell)| *cell));
         let mut bounds = cells.first().map_or([0.0; 4], |first| first.bounds);
@@ -209,18 +302,17 @@ pub(crate) fn pack_into<S: NodeSink>(
 
     // Internal levels, bottom-up. Each node's cells point at the level below,
     // whose numbers are already assigned, so `%_parent` can be written here.
-    for height in 1..levels.len() {
-        let base = level_base.get(height).copied().unwrap_or(1);
-        let mut parents: Vec<Cell> = Vec::with_capacity(levels.get(height).copied().unwrap_or(1));
-        for (index, chunk) in level.chunks(per_node).enumerate() {
-            let nodeno = base + i64::try_from(index).unwrap_or(0);
+    let internal_levels = (1_u16..).zip(levels.iter().zip(&level_base).skip(1));
+    for (height, (&count, &base)) in internal_levels {
+        let mut parents: Vec<Cell> = Vec::with_capacity(count);
+        let nodes = (base..).zip(level.chunks(per_node));
+        for (nodeno, chunk) in nodes {
             let mut bounds = chunk.first().map_or([0.0; 4], |first| first.bounds);
             for cell in chunk {
                 bounds = Cell::union(&bounds, &cell.bounds);
                 sink.parent(cell.id, nodeno)?;
             }
-            let node_depth = u16::try_from(height).unwrap_or(0);
-            encode_node_into(&mut blob, node_depth, chunk, node_size);
+            encode_node_into(&mut blob, height, chunk, node_size);
             sink.node(nodeno, &blob)?;
             parents.push(Cell { id: nodeno, bounds });
         }
@@ -258,6 +350,11 @@ fn level_sizes(entries: usize, per_node: usize) -> Vec<usize> {
 ///
 /// `extent` is the bounding box of the whole entry set rather than a fixed
 /// domain, so this works for projected coordinate systems as well as degrees.
+//
+// `pack_into` is generic, so it is compiled in the crate that calls it. Without
+// `#[inline]`, this and the other per-entry functions are calls into this
+// crate, which adds 2.5 to 4% to the instructions of an index build.
+#[inline]
 fn hilbert(x: f64, y: f64, extent: &[f64; 4]) -> u32 {
     const SIDE: u32 = 1 << 16;
     let norm = |v: f64, lo: f64, hi: f64| -> u32 {
@@ -311,6 +408,7 @@ struct Cell {
 impl Cell {
     /// Returns the union of two cells' bounds. Both inputs are already `f32`,
     /// so the union is exact and needs no further rounding.
+    #[inline]
     fn union(bounds: &[f32; 4], other: &[f32; 4]) -> [f32; 4] {
         [
             bounds[0].min(other[0]),
@@ -321,6 +419,7 @@ impl Cell {
     }
 
     /// Returns the centre of this cell, used for the spatial sort.
+    #[inline]
     fn centre(&self) -> (f64, f64) {
         (
             (f64::from(self.bounds[0]) + f64::from(self.bounds[1])) / 2.0,
@@ -330,32 +429,45 @@ impl Cell {
 }
 
 /// Returns the union of a node's cell bounds as `[min_x, max_x, min_y,
-/// max_y]`, or `None` for a node with no cells or a blob too short to hold
-/// the cells its header counts.
+/// max_y]`, or `None` for a node with no cells.
 ///
 /// Applied to the root node (`nodeno = 1`), this is the bounds of the whole
 /// index without reading it: every entry lies within its leaf cell, every
 /// cell within its parent's, and the root's cells within their union. The
-/// format is the one [`encode_node_into`] writes, and the RTree module's own.
-/// Only the Arrow read uses it.
-#[cfg(feature = "arrow")]
-pub(crate) fn node_bounds(blob: &[u8]) -> Option<[f32; 4]> {
-    let count = usize::from(u16::from_be_bytes(blob.get(2..4)?.try_into().ok()?));
-    let mut union: Option<[f32; 4]> = None;
-    for i in 0..count {
-        let start = NODE_HEADER + i * BYTES_PER_CELL;
-        let cell = blob.get(start..start + BYTES_PER_CELL)?;
-        let mut bounds = [0.0f32; 4];
-        for (n, slot) in bounds.iter_mut().enumerate() {
-            let at = 8 + n * 4;
-            *slot = f32::from_be_bytes(cell.get(at..at + 4)?.try_into().ok()?);
-        }
-        union = Some(match union {
-            Some(so_far) => Cell::union(&so_far, &bounds),
-            None => bounds,
-        });
+/// blob can be from any RTree with two dimensions, packed or not.
+///
+/// # Errors
+///
+/// [`Error::TruncatedNode`] for a blob too short to hold a node header, or the
+/// cells that its header counts.
+pub fn node_bounds(blob: &[u8]) -> Result<Option<[f32; 4]>, Error> {
+    let truncated = |expected| Error::TruncatedNode {
+        expected,
+        actual: blob.len(),
+    };
+    let Some(([_, _, count @ ..], cells)) = blob.split_first_chunk::<NODE_HEADER>() else {
+        return Err(truncated(NODE_HEADER));
+    };
+    let length = usize::from(u16::from_be_bytes(*count)) * BYTES_PER_CELL;
+    let cells = cells
+        .get(..length)
+        .ok_or_else(|| truncated(NODE_HEADER + length))?;
+    Ok(cells
+        .as_chunks()
+        .0
+        .iter()
+        .map(decode_bounds)
+        .reduce(|union, bounds| Cell::union(&union, &bounds)))
+}
+
+/// Reads the bounds of one encoded cell, which follow its 8-byte id.
+fn decode_bounds(cell: &[u8; BYTES_PER_CELL]) -> [f32; 4] {
+    let [_, _, _, _, _, _, _, _, coords @ ..] = cell;
+    let mut bounds = [0.0; 4];
+    for (bound, bytes) in bounds.iter_mut().zip(coords.as_chunks().0) {
+        *bound = f32::from_be_bytes(*bytes);
     }
-    union
+    bounds
 }
 
 /// Serialises one node into `blob`: the header followed by its cells,
@@ -364,9 +476,9 @@ pub(crate) fn node_bounds(blob: &[u8]) -> Option<[f32; 4]> {
 /// Writes into a caller-owned buffer so a build streams through one allocation
 /// rather than one per node. The buffer is cleared on entry, so any previous
 /// node's bytes are discarded.
-fn encode_node_into(blob: &mut Vec<u8>, depth: u16, cells: &[Cell], node_size: usize) {
+fn encode_node_into(blob: &mut Vec<u8>, depth: u16, cells: &[Cell], node_size: NodeSize) {
     blob.clear();
-    blob.reserve(node_size);
+    blob.reserve(node_size.bytes());
     blob.extend_from_slice(&depth.to_be_bytes());
     // The cell count fits u16: callers cap cells at (node_size - 4) / 24.
     let count = u16::try_from(cells.len()).unwrap_or(u16::MAX);
@@ -377,13 +489,14 @@ fn encode_node_into(blob: &mut Vec<u8>, depth: u16, cells: &[Cell], node_size: u
             blob.extend_from_slice(&coord.to_be_bytes());
         }
     }
-    blob.resize(node_size, 0);
+    blob.resize(node_size.bytes(), 0);
 }
 
 /// Returns the largest `f32` that is not above `d`.
 ///
 /// SQLite's RTree module stores this minimum bound from 3.54.1 on. See
 /// [`legacy_coord_down`] for earlier versions.
+#[inline]
 fn coord_down(d: f64) -> f32 {
     let f = d as f32;
     if f64::from(f) > d { f.next_down() } else { f }
@@ -391,6 +504,7 @@ fn coord_down(d: f64) -> f32 {
 
 /// Returns the smallest `f32` that is not below `d`, the mirror of
 /// [`coord_down`].
+#[inline]
 fn coord_up(d: f64) -> f32 {
     let f = d as f32;
     if f64::from(f) < d { f.next_up() } else { f }
@@ -430,14 +544,14 @@ fn legacy_coord_up(d: f64) -> f32 {
 /// envelope in the same order.
 ///
 /// Each stored bound must be on the outer side of the envelope's, or be the
-/// bound the RTree module itself stores for that value before SQLite 3.54.1
-/// ([`legacy_coord_down`], [`legacy_coord_up`]). Those versions round outward
-/// to `f32` with two exceptions: a value beyond the `f32` range has an infinite
-/// bound on its own side, and a value in the `f32` subnormal range has the
-/// nearest `f32`, which can be inward by less than one `f32` step. A query that
-/// widens its box by one `f32` step outward, as `features_in` does, still
+/// bound the RTree module itself stores for that value before SQLite 3.54.1.
+/// Those versions round outward to `f32` with two exceptions: a value beyond
+/// the `f32` range has an infinite bound on its own side, and a value in the
+/// `f32` subnormal range has the nearest `f32`, which can be inward by less than
+/// one `f32` step. A query that widens its box by one `f32` step outward still
 /// selects both.
-pub(crate) fn entry_covers(stored: [f64; 4], envelope: [f64; 4]) -> bool {
+#[must_use]
+pub fn entry_covers(stored: [f64; 4], envelope: [f64; 4]) -> bool {
     let low = |stored: f64, value: f64| stored <= value.max(f64::from(legacy_coord_down(value)));
     let high = |stored: f64, value: f64| stored >= value.min(f64::from(legacy_coord_up(value)));
     let [s_min_x, s_max_x, s_min_y, s_max_y] = stored;
@@ -448,6 +562,7 @@ pub(crate) fn entry_covers(stored: [f64; 4], envelope: [f64; 4]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::convert::Infallible;
 
     /// A [`NodeSink`] that keeps everything, so tests can inspect the tree the
     /// streaming build would otherwise have written straight to SQLite.
@@ -459,15 +574,17 @@ mod tests {
     }
 
     impl NodeSink for Collected {
-        fn node(&mut self, nodeno: i64, blob: &[u8]) -> Result<()> {
+        type Error = Infallible;
+
+        fn node(&mut self, nodeno: i64, blob: &[u8]) -> Result<(), Infallible> {
             self.nodes.push((nodeno, blob.to_vec()));
             Ok(())
         }
-        fn rowid(&mut self, rowid: i64, nodeno: i64) -> Result<()> {
+        fn rowid(&mut self, rowid: i64, nodeno: i64) -> Result<(), Infallible> {
             self.rowid_map.push((rowid, nodeno));
             Ok(())
         }
-        fn parent(&mut self, nodeno: i64, parentnode: i64) -> Result<()> {
+        fn parent(&mut self, nodeno: i64, parentnode: i64) -> Result<(), Infallible> {
             self.parent_map.push((nodeno, parentnode));
             Ok(())
         }
@@ -475,41 +592,35 @@ mod tests {
 
     /// Packs into a [`Collected`] at full fill, the shape the tests assert
     /// on.
-    fn pack(entries: &[(i64, [f64; 4])], node_size: usize) -> Result<Collected> {
-        let mut collected = Collected::default();
-        pack_into(entries, node_size, 1.0, &mut collected)?;
-        Ok(collected)
+    fn pack(entries: &[(i64, [f64; 4])], node_size: usize) -> Collected {
+        pack_with_fill(entries, node_size, 1.0)
     }
 
-    /// Reads the cells back out of an encoded node.
+    fn pack_with_fill(
+        entries: &[(i64, [f64; 4])],
+        node_size: usize,
+        fill_factor: f64,
+    ) -> Collected {
+        let mut collected = Collected::default();
+        let node_size = NodeSize::new(node_size).unwrap();
+        let Ok(()) = pack_into(entries, node_size, fill_factor, &mut collected);
+        collected
+    }
+
+    /// Reads the cells back out of an encoded node. Panics if the header counts
+    /// more cells than the blob holds.
     fn decode_cells(blob: &[u8]) -> Vec<Cell> {
-        let count = blob
-            .get(2..4)
-            .and_then(|b| <[u8; 2]>::try_from(b).ok())
-            .map_or(0, |b| usize::from(u16::from_be_bytes(b)));
-        let mut cells = Vec::with_capacity(count);
-        for i in 0..count {
-            let start = NODE_HEADER + i * BYTES_PER_CELL;
-            let Some(raw) = blob.get(start..start + BYTES_PER_CELL) else {
-                break;
-            };
-            let id = <[u8; 8]>::try_from(raw.get(0..8).unwrap_or_default())
-                .map(i64::from_be_bytes)
-                .unwrap_or_default();
-            let mut bounds = [0.0f32; 4];
-            for (n, slot) in bounds.iter_mut().enumerate() {
-                let at = 8 + n * 4;
-                *slot = <[u8; 4]>::try_from(raw.get(at..at + 4).unwrap_or_default())
-                    .map(f32::from_be_bytes)
-                    .unwrap_or_default();
-            }
-            cells.push(Cell { id, bounds });
-        }
-        cells
+        let count = usize::from(u16::from_be_bytes([blob[2], blob[3]]));
+        blob[NODE_HEADER..].as_chunks().0[..count]
+            .iter()
+            .map(|cell| Cell {
+                id: i64::from_be_bytes(*cell.first_chunk().unwrap()),
+                bounds: decode_bounds(cell),
+            })
+            .collect()
     }
 
     #[test]
-    #[cfg(feature = "arrow")]
     fn node_bounds_is_the_union_of_a_nodes_cells() {
         let cells = [
             Cell {
@@ -525,17 +636,22 @@ mod tests {
                 bounds: [2.0, 4.0, -1.0, 0.0],
             },
         ];
+        let size = |bytes| NodeSize::new(bytes).unwrap();
         let mut blob = Vec::new();
-        encode_node_into(&mut blob, 1, &cells, 4 + 3 * BYTES_PER_CELL);
-        assert_eq!(super::node_bounds(&blob), Some([-3.5, 4.0, -1.0, 9.25]));
-        encode_node_into(&mut blob, 0, &[], 64);
-        assert_eq!(super::node_bounds(&blob), None);
+        encode_node_into(&mut blob, 1, &cells, size(4 + 3 * BYTES_PER_CELL));
+        assert_eq!(node_bounds(&blob).unwrap(), Some([-3.5, 4.0, -1.0, 9.25]));
+        encode_node_into(&mut blob, 0, &[], size(64));
+        assert_eq!(node_bounds(&blob).unwrap(), None);
         // A header claiming more cells than the blob holds is not trusted.
         let mut short = Vec::new();
-        encode_node_into(&mut short, 0, &cells[..1], 4 + BYTES_PER_CELL);
-        short[3] = 2;
-        assert_eq!(super::node_bounds(&short), None);
-        assert_eq!(super::node_bounds(&[0, 0]), None);
+        encode_node_into(&mut short, 0, &cells[..2], size(4 + 2 * BYTES_PER_CELL));
+        short[3] = 3;
+        for (blob, needed) in [(short.as_slice(), 76), (&[0, 0], 4)] {
+            let Err(Error::TruncatedNode { expected, actual }) = node_bounds(blob) else {
+                panic!("a truncated node was read");
+            };
+            assert_eq!((expected, actual), (needed, blob.len()));
+        }
     }
 
     /// Every node blob is exactly `node_size` bytes, which the RTree module
@@ -549,7 +665,7 @@ mod tests {
                 (i64::from(i), [f, f + 1.0, -f, -f + 1.0])
             })
             .collect();
-        let packed = pack(&entries, 1228).unwrap();
+        let packed = pack(&entries, 1228);
         assert!(packed.nodes.len() > 1, "expected a multi-level tree");
         for (_, blob) in &packed.nodes {
             assert_eq!(blob.len(), 1228);
@@ -585,9 +701,8 @@ mod tests {
             .map(|i| (i64::from(i), [f64::from(i), f64::from(i), 0.0, 0.0]))
             .collect();
 
-        let full = pack(&entries, 1228).unwrap();
-        let mut half = Collected::default();
-        pack_into(&entries, 1228, 0.5, &mut half).unwrap();
+        let full = pack(&entries, 1228);
+        let half = pack_with_fill(&entries, 1228, 0.5);
 
         // Capacity is (1228 - 4) / 24 = 51, so half fills 26 (25.5 rounded).
         let leaf_counts = |c: &Collected| -> Vec<usize> {
@@ -629,8 +744,7 @@ mod tests {
             .collect();
 
         for factor in [0.0, -1.0, 2.0, f64::NAN] {
-            let mut collected = Collected::default();
-            pack_into(&entries, 1228, factor, &mut collected).unwrap();
+            let collected = pack_with_fill(&entries, 1228, factor);
             for (_, blob) in &collected.nodes {
                 let cells = decode_cells(blob).len();
                 assert!(cells <= 51, "node over capacity with factor {factor}");
@@ -649,7 +763,7 @@ mod tests {
     /// An empty index still has a root node: a leaf at depth 0 with no cells.
     #[test]
     fn empty_entry_set_still_has_a_root() {
-        let packed = pack(&[], 1228).unwrap();
+        let packed = pack(&[], 1228);
         assert_eq!(packed.nodes.len(), 1);
         let (nodeno, blob) = packed.nodes.first().unwrap();
         assert_eq!(*nodeno, 1);
@@ -667,7 +781,7 @@ mod tests {
         let entries: Vec<(i64, [f64; 4])> = (1..=10)
             .map(|i| (i, [i as f64, i as f64, 0.0, 0.0]))
             .collect();
-        let packed = pack(&entries, 1228).unwrap();
+        let packed = pack(&entries, 1228);
         assert_eq!(packed.nodes.len(), 1);
         assert_eq!(packed.nodes.first().unwrap().0, 1);
         assert!(packed.parent_map.is_empty());
@@ -681,7 +795,7 @@ mod tests {
         let entries: Vec<(i64, [f64; 4])> = (0..20_000)
             .map(|i| (i64::from(i), [f64::from(i), f64::from(i), 0.0, 0.0]))
             .collect();
-        let packed = pack(&entries, 1228).unwrap();
+        let packed = pack(&entries, 1228);
         assert!(packed.nodes.iter().any(|(nodeno, _)| *nodeno == 1));
         assert!(
             packed.parent_map.iter().all(|&(child, _)| child != 1),
@@ -749,7 +863,7 @@ mod tests {
         let lo = 0.1_f64;
         let hi = 0.300_000_000_000_000_04_f64;
         let entries = vec![(1_i64, [lo, hi, -hi, -lo])];
-        let packed = pack(&entries, 1228).unwrap();
+        let packed = pack(&entries, 1228);
         let cells = decode_cells(&packed.nodes.first().unwrap().1);
         let cell = cells.first().unwrap();
         assert!(f64::from(cell.bounds[0]) <= lo);
@@ -769,7 +883,7 @@ mod tests {
                 (i64::from(i), [x, x + 0.5, y, y + 0.5])
             })
             .collect();
-        let packed = pack(&entries, 1228).unwrap();
+        let packed = pack(&entries, 1228);
 
         let bounds_of: std::collections::HashMap<i64, [f32; 4]> = packed
             .nodes
@@ -811,7 +925,7 @@ mod tests {
         let entries: Vec<(i64, [f64; 4])> = (0..12_345)
             .map(|i| (i64::from(i), [f64::from(i), f64::from(i), 0.0, 0.0]))
             .collect();
-        let packed = pack(&entries, 1228).unwrap();
+        let packed = pack(&entries, 1228);
 
         let mut ids: Vec<i64> = packed.rowid_map.iter().map(|&(id, _)| id).collect();
         ids.sort_unstable();

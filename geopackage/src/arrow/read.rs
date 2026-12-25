@@ -254,16 +254,18 @@ impl Layer<'_> {
             ))?
             .query_row([], |row| row.get(0))
             .optional()?;
-        let Some([min_x, max_x, min_y, max_y]) =
-            root.as_deref().and_then(crate::packed::node_bounds)
-        else {
+        let Some(root) = root else {
+            return Ok(false);
+        };
+        let Some([min_x, max_x, min_y, max_y]) = geopackage_core::rtree::node_bounds(&root)? else {
             return Ok(false);
         };
         // A stored bound can be inward of the true one by less than one `f32`
         // step: SQLite before 3.54.1 can store a subnormal value as the nearest
         // `f32`. So the box must hold the bounds widened by one step.
-        // NaN anywhere (a NaN box, or a corrupt node) fails every comparison,
-        // so it falls back to the ordinary read rather than selecting all.
+        // NaN anywhere (in the box, or in a corrupt node's bounds) fails every
+        // comparison, so it falls back to the ordinary read rather than
+        // selecting all.
         let inside = bbox.min_x <= f64::from(min_x.next_down())
             && bbox.max_x >= f64::from(max_x.next_up())
             && bbox.min_y <= f64::from(min_y.next_down())

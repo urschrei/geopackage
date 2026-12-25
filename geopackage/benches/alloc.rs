@@ -12,7 +12,7 @@
 //! The fixture (an unindexed point layer) is built in the `setup` expression, so
 //! its allocations are not attributed to the measured region. Only the
 //! `create_spatial_index_with(always_bulk)` call is measured: the `ST_*`/Rust
-//! envelope scan, the packing in `packed::pack_into`, the shadow-table writes,
+//! envelope scan, the packing in `rtree::pack_into`, the shadow-table writes,
 //! and the gate.
 //!
 //! # Running it

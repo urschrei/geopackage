@@ -17,8 +17,9 @@ use geo_types::{Coord, LineString, Point};
 use geopackage::arrow::ArrowReadOptions;
 use geopackage::core::types::{ColumnType, GeometryType};
 use geopackage::{
-    BoundingBox, ColumnSpec, GeoPackage, GeometrySpec, NewFeature, TableSchemaBuilder, Value,
+    BoundingBox, ColumnSpec, Error, GeoPackage, GeometrySpec, NewFeature, TableSchemaBuilder, Value,
 };
+use rusqlite::config::DbConfig;
 use tempfile::TempDir;
 
 /// A layer of `count` points on a diagonal, indexed unless `index` is false.
@@ -641,4 +642,41 @@ fn an_empty_indexed_layer_reads_nothing_through_any_box() {
     let (_dir, gpkg) = points(0, true);
     let bbox = BoundingBox::new(-1e9, -1e9, 1e9, 1e9);
     assert!(arrow_fids(&gpkg, bbox, ArrowReadOptions::default()).is_empty());
+}
+
+/// A root node whose header counts more cells than it holds is an error. The
+/// row path rejects the same index, through SQLite.
+#[test]
+fn a_truncated_root_node_is_an_error() {
+    let (_dir, gpkg) = points(100, true);
+    let conn = gpkg.connection();
+    // Apple's SQLite forbids writes to shadow tables by default.
+    conn.set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, false)
+        .unwrap();
+    let node = "\"rtree_pts_geom_node\"";
+    let mut root: Vec<u8> = conn
+        .query_row(
+            &format!("SELECT data FROM {node} WHERE nodeno = 1"),
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    root[2..4].copy_from_slice(&[0xff, 0xff]);
+    conn.execute(
+        &format!("UPDATE {node} SET data = ?1 WHERE nodeno = 1"),
+        [&root],
+    )
+    .unwrap();
+
+    let layer = gpkg.layer("pts").unwrap();
+    let bbox = BoundingBox::new(-1.0, -1.0, 101.0, 101.0);
+    let Err(Error::Sqlite(_)) = layer.features_in(bbox) else {
+        panic!("SQLite read the truncated root");
+    };
+    let Err(Error::Core(geopackage::core::Error::TruncatedNode { expected, actual })) =
+        layer.read_arrow_in(bbox, ArrowReadOptions::default())
+    else {
+        panic!("the truncated root was read");
+    };
+    assert_eq!((expected, actual), (4 + 24 * 0xffff, root.len()));
 }
