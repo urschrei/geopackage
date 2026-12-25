@@ -477,7 +477,7 @@ impl Layer<'_> {
 
         // One pass over the indexable rows: how many there are, how many have
         // no entry, and how many have one that fails to cover them, by the
-        // rule of `packed::entry_covers`. That rule follows the RTree module's
+        // rule of `rtree::entry_covers`. That rule follows the RTree module's
         // own rounding, which SQL cannot express, so the rows come back here.
         let mut indexable = 0_usize;
         let mut missing = 0_usize;
@@ -499,7 +499,7 @@ impl Layer<'_> {
             let envelope: [Option<f64>; 4] = [row.get(5)?, row.get(6)?, row.get(7)?, row.get(8)?];
             // A geometry with no finite coordinate has no envelope to cover.
             if let [Some(min_x), Some(max_x), Some(min_y), Some(max_y)] = envelope
-                && !crate::packed::entry_covers(stored, [min_x, max_x, min_y, max_y])
+                && !geopackage_core::rtree::entry_covers(stored, [min_x, max_x, min_y, max_y])
             {
                 not_covering += 1;
             }

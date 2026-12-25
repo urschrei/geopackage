@@ -386,6 +386,19 @@ pub const geopackage_core::related::EXTENSION_NAME: &str
 pub const geopackage_core::related::EXTENSION_SCOPE: &str
 pub const geopackage_core::related::RELATIONS_TABLE: &str
 pub fn geopackage_core::related::create_mapping_table_sql(&str) -> core::result::Result<alloc::string::String, geopackage_core::Error>
+pub mod geopackage_core::rtree
+pub struct geopackage_core::rtree::NodeSize(_)
+impl geopackage_core::rtree::NodeSize
+pub fn geopackage_core::rtree::NodeSize::bytes(self) -> usize
+pub fn geopackage_core::rtree::NodeSize::new(usize) -> core::result::Result<Self, geopackage_core::Error>
+pub trait geopackage_core::rtree::NodeSink
+pub type geopackage_core::rtree::NodeSink::Error
+pub fn geopackage_core::rtree::NodeSink::node(&mut self, i64, &[u8]) -> core::result::Result<(), Self::Error>
+pub fn geopackage_core::rtree::NodeSink::parent(&mut self, i64, i64) -> core::result::Result<(), Self::Error>
+pub fn geopackage_core::rtree::NodeSink::rowid(&mut self, i64, i64) -> core::result::Result<(), Self::Error>
+pub fn geopackage_core::rtree::entry_covers([f64; 4], [f64; 4]) -> bool
+pub fn geopackage_core::rtree::node_bounds(&[u8]) -> core::result::Result<core::option::Option<[f32; 4]>, geopackage_core::Error>
+pub fn geopackage_core::rtree::pack_into<S: geopackage_core::rtree::NodeSink>(&[(i64, [f64; 4])], geopackage_core::rtree::NodeSize, f64, &mut S) -> core::result::Result<(), <S as geopackage_core::rtree::NodeSink>::Error>
 pub mod geopackage_core::schema
 pub enum geopackage_core::schema::ConstraintKind
 pub geopackage_core::schema::ConstraintKind::Enum(alloc::vec::Vec<alloc::string::String>)
@@ -675,7 +688,11 @@ pub fn geopackage_core::gpb::Envelope::xy_bounds(&self) -> core::option::Option<
 pub geopackage_core::Error::Geometry(geopackage_core::geometry::GeometryError)
 pub geopackage_core::Error::Gpb(geopackage_core::gpb::GpbError)
 pub geopackage_core::Error::InvalidIdentifier(alloc::string::String)
+pub geopackage_core::Error::InvalidNodeSize(usize)
 pub geopackage_core::Error::Tile(geopackage_core::tiles::TileError)
+pub geopackage_core::Error::TruncatedNode
+pub geopackage_core::Error::TruncatedNode::actual: usize
+pub geopackage_core::Error::TruncatedNode::expected: usize
 #[non_exhaustive] pub enum geopackage_core::GeometryError
 pub geopackage_core::GeometryError::AbstractWkbType(u32)
 pub geopackage_core::GeometryError::Body(wkb::error::WkbError)

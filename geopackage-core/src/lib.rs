@@ -23,6 +23,8 @@
 //!   `gpkg_spatial_ref_sys`
 //! - **[`triggers`]**: RTree spatial index tables and triggers, by spec
 //!   version
+//! - **[`rtree`]**: The RTree node format: building a whole index from a set of
+//!   envelopes, and reading the bounds of a node
 //! - **[`tiles`]**: Tile pyramid table definitions and the tile matrix model
 //! - **[`coverage`]**: Payload rules for tiled gridded coverages, checked from
 //!   the TIFF or PNG header, the ancillary rows, and, with the
@@ -89,6 +91,7 @@ pub mod gpb;
 pub mod ident;
 pub mod metadata;
 pub mod related;
+pub mod rtree;
 pub mod schema;
 pub mod srs;
 pub mod tiles;

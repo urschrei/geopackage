@@ -36,7 +36,7 @@
 //!
 //! The returned box is the minimum bounding box, with no outward margin. The
 //! rtree path widens it anyway. Rtree columns are 32-bit floats, and
-//! `packed.rs` rounds each bound outward when narrowing, so a stored cell
+//! `rtree.rs` rounds each bound outward when narrowing, so a stored cell
 //! always contains the `f64` box. Annex F.3 of the spec also tells clients to
 //! expand query windows to absorb that rounding.
 

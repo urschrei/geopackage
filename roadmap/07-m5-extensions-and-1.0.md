@@ -1048,7 +1048,7 @@ The items the sense-check produced, in rough order of consumer value:
       of the build** (~745 ms of a ~1593 ms build at 1M points), and GDAL's
       builder runs no equivalent, so without it we would be faster than GDAL
       rather than level with it. The cost is the right call while
-      `geopackage/src/packed.rs` is new: it writes an RTree by hand into a format
+      `geopackage-core/src/rtree.rs` is new: it writes an RTree by hand into a format
       SQLite does not document as an interface. The question at the freeze is
       whether the packer has enough history by then to make the gate opt-in, or to keep only
       the cheaper half. Decide it on the evidence at the time rather than on the

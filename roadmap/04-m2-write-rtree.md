@@ -55,7 +55,7 @@ write performance competitive with GDAL's GPKG driver.
       triggers. Gate with rtree integrity query + `PRAGMA integrity_check` in
       tests; automatic fallback to triggered path on any anomaly.
       *(Implemented in `geopackage/src/bulk.rs`. The scratch database this item
-      describes was the first shape and is gone: `geopackage/src/packed.rs` now
+      describes was the first shape and is gone: `geopackage-core/src/rtree.rs` now
       builds the `_node`/`_rowid`/`_parent` contents outright from the entry set
       and `bulk.rs` writes them, so no entry passes through the RTree module
       (#20). The entry set comes from an `ST_*` envelope scan, or from the
@@ -220,7 +220,7 @@ write performance competitive with GDAL's GPKG driver.
 
 - [x] (issue #20) Build the RTree without the module: pack `%_node`/`%_rowid`/
       `%_parent` directly from the entry set rather than inserting row by row
-      into a scratch index. *(Done in `geopackage/src/packed.rs`. Node format and
+      into a scratch index. *(Done in `geopackage-core/src/rtree.rs`. Node format and
       invariants taken from SQLite's `rtree.c` and its `rtreecheck`; entries are
       Hilbert-ordered and packed full, internal levels built bottom-up. Lee and
       Lee's OMT partitioning was implemented and measured against this: ~15%

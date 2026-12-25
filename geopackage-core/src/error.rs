@@ -20,4 +20,16 @@ pub enum Error {
     /// An SQL identifier that cannot be safely quoted.
     #[error("invalid SQL identifier: {0}")]
     InvalidIdentifier(String),
+    /// A byte length that no RTree node can have.
+    #[error("invalid RTree node size: {0} bytes")]
+    InvalidNodeSize(usize),
+    /// An RTree node shorter than its header, or than the cells its header
+    /// counts.
+    #[error("RTree node truncated: need {expected} bytes, have {actual}")]
+    TruncatedNode {
+        /// Bytes required by the header and its cell count.
+        expected: usize,
+        /// Bytes present.
+        actual: usize,
+    },
 }

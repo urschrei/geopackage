@@ -8,6 +8,13 @@ While the version is below 1.0 the API may change in any release.
 
 ## [Unreleased]
 
+### Added
+
+- `geopackage_core::rtree` has the code that builds an RTree index from a set of
+  envelopes, for use without SQLite: `pack_into` passes the rows of the three
+  shadow tables to a `NodeSink`, and `node_bounds` and `entry_covers` read an
+  index back. It was private to `geopackage`.
+
 ## [0.15.0] - 2026-12-23
 
 ### Changed
